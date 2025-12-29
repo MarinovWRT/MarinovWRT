@@ -1,0 +1,72 @@
+<resources>
+    <string name="app_name">MarinovWRT</string>
+
+    <!-- RouterConnectActivity -->
+    <string name="connect_title">MarinovWRT</string>
+    <string name="scan_description">Escanear</string>
+    <string name="no_ip_detected">Sem IP local detectado. Escaneando redes padrão...</string>
+    <string name="scanning_routers">Procurando roteadores MarinovWRT...</string>
+    <string name="scanning_details">Isso pode levar algum tempo...</string>
+    <string name="no_routers_found">Nenhum roteador MarinovWRT encontrado.</string>
+    <string name="ssh_active_check">Certifique-se que servidor SSH está ativo na porta 2007.</string>
+    <string name="try_again">Tentar Novamente</string>
+    <string name="found_devices">Dispositivos Encontrados:</string>
+    <string name="connect_to">Conectar a %s</string>]
+    <string name="remember_credentials">Lembrar credenciais</string>
+    <string name="user_label">Usuário</string>
+    <string name="password_label">Senha</string>
+    <string name="btn_connect">Conectar</string>
+    <string name="btn_cancel">Cancelar</string>
+    <string name="auth_failed">Falha na autenticação SSH ou conexão recusada.</string>
+
+    <!-- RouterManagementActivity -->
+    <string name="tab_status">Status</string>
+    <string name="tab_wifi">Wi-Fi</string>
+    <string name="tab_clients">Clientes</string>
+    <string name="edit_ssid_title">Editar SSID: %s</string>
+    <string name="radio_title">Rádio: %s</string>
+    <string name="back_desc">Voltar</string>
+    <string name="reading_ssid_config">Lendo configurações do SSID...</string>
+    <string name="network_settings">Configurações da Rede</string>
+    <string name="enable_wifi">Ativar Rede Wi-Fi</string>
+    <string name="network_off">A rede está desligada</string>
+    <string name="network_on">A rede está ativa e visível</string>
+    <string name="ssid_label">Nome da Rede (SSID)</string>
+    <string name="security_label">Criptografia / Segurança</string>
+    <string name="wifi_password">Senha Wi-Fi</string>
+    <string name="hide_password">Ocultar senha</string>
+    <string name="show_password">Mostrar senha</string>
+    <string name="password_error">A senha deve ter entre 8 e 63 caracteres.</string>
+    <string name="char_count">%d caracteres</string>
+    <string name="hide_ssid">Ocultar SSID</string>
+    <string name="hide_ssid_desc">A rede não aparecerá em buscas normais</string>
+    <string name="isolate_clients">Isolar Clientes</string>
+    <string name="isolate_desc">Impede dispositivos de se comunicarem entre si</string>
+    <string name="btn_save_changes">Salvar Alterações</string>
+    <string name="save_ssid_success">Configurações de SSID salvas!</string>
+    <string name="save_ssid_error">Erro ao salvar SSID.</string>
+    <string name="reading_radio_config">Lendo configurações do rádio...</string>
+    <string name="radio_config_title">Configurações de Rádio (%s)</string>
+    <string name="wifi_channel">Canal Wi-Fi</string>
+    <string name="channel_width">Largura do Canal (Mode)</string>
+    <string name="wmm_mode">WMM Mode</string>
+    <string name="wmm_desc">Otimização multimídia (QoS)</string>
+    <string name="btn_save_radio">Salvar Rádio</string>
+    <string name="save_radio_success">Configurações de rádio aplicadas!</string>
+    <string name="save_radio_error">Erro ao aplicar configurações.</string>
+    <string name="management_title">Gerenciamento MarinovWRT</string>
+    <string name="host_label">Host: %s</string>
+    <string name="reboot_router">Reiniciar Roteador</string>
+    <string name="rebooting_msg">O dispositivo está reiniciando...</string>
+    <string name="loading_wifi">Carregando interfaces Wi-Fi...</string>
+    <string name="no_wifi_found">Nenhuma interface wireless encontrada.</string>
+    <string name="refresh_desc">Atualizar</string>
+    <string name="current_channel">Canal Atual: %s</string>
+    <string name="no_ssids">Sem SSIDs configurados</string>
+    <string name="wifi_hidden">Oculta</string>
+    <string name="wifi_isolated">Isolada</string>
+    <string name="wifi_secure">Segura</string>
+    <string name="wifi_open">Aberta</string>
+    <string name="loading_clients">Buscando clientes DHCP...</string>
+    <string name="no_clients">Nenhum dispositivo conectado.</string>
+</resources>
