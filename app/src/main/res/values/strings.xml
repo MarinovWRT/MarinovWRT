@@ -11,7 +11,7 @@
     <string name="ssh_active_check">Certifique-se que servidor SSH está ativo na porta 2007.</string>
     <string name="try_again">Tentar Novamente</string>
     <string name="found_devices">Dispositivos Encontrados:</string>
-    <string name="connect_to">Conectar a %s</string>]
+    <string name="connect_to">Conectar a %s</string>
     <string name="remember_credentials">Lembrar credenciais</string>
     <string name="user_label">Usuário</string>
     <string name="password_label">Senha</string>
@@ -22,9 +22,9 @@
     <!-- RouterManagementActivity -->
     <string name="tab_status">Status</string>
     <string name="tab_wifi">Wi-Fi</string>
-    <string name="tab_clients">Clientes</string>
+    <string name="tab_clients">Clientes Conectados</string>
     <string name="edit_ssid_title">Editar SSID: %s</string>
-    <string name="radio_title">Rádio: %s</string>
+    <string name="radio_title">Configurações do rádio de %s</string>
     <string name="back_desc">Voltar</string>
     <string name="reading_ssid_config">Lendo configurações do SSID...</string>
     <string name="network_settings">Configurações da Rede</string>
@@ -56,7 +56,7 @@
     <string name="save_radio_error">Erro ao aplicar configurações.</string>
     <string name="management_title">Gerenciamento MarinovWRT</string>
     <string name="host_label">Host: %s</string>
-    <string name="reboot_router">Reiniciar Roteador</string>
+    <string name="reboot_router">Reiniciar</string>
     <string name="rebooting_msg">O dispositivo está reiniciando...</string>
     <string name="loading_wifi">Carregando interfaces Wi-Fi...</string>
     <string name="no_wifi_found">Nenhuma interface wireless encontrada.</string>
@@ -69,4 +69,31 @@
     <string name="wifi_open">Aberta</string>
     <string name="loading_clients">Buscando clientes DHCP...</string>
     <string name="no_clients">Nenhum dispositivo conectado.</string>
+    <string name="connection_lost">Conexão SSH perdida!</string>
+
+    <!-- Novos Strings para Delete e Fast Roaming -->
+    <string name="delete_ssid_btn">Excluir este SSID</string>
+    <string name="delete_ssid_title">DELETAR SSID \"%s\"</string>
+    <string name="delete_ssid_msg">Deseja deletar essa rede Wi-Fi? Não será possível reverter essa alteração.\nAguarde (%d) segundos para confirmar.</string>
+    <string name="delete_ssid_msg_ready">Deseja deletar essa rede Wi-Fi? Não será possível reverter essa alteração.\nPode confirmar agora.</string>
+    <string name="btn_confirm">OK</string>
+    <string name="btn_cancel_caps">CANCELAR</string>
+
+    <string name="roaming_header">Fast Roaming (802.11r/k/v)</string>
+    <string name="enable_80211r">Ativar 802.11r (Fast Roaming)</string>
+    <string name="nas_id_label">NAS ID</string>
+    <string name="mobility_domain_label">Mobility Domain (4 Hex)</string>
+    <string name="mobility_domain_error">Deve ser hexadecimal de 4 caracteres (ex: 4F57)</string>
+    <string name="ft_protocol_label">FT Protocol</string>
+    <string name="enable_80211k">802.11k RRM</string>
+    <string name="ft_over_air">FT over the Air</string>
+    <string name="ft_over_ds">FT over DS</string>
+
+    <!-- Reboot Dialog Strings -->
+    <string name="reboot_confirm_title">Reiniciar Roteador?</string>
+    <string name="reboot_confirm_msg">Você perderá a conexão temporariamente enquanto o sistema reinicia.</string>
+    <string name="rebooting_title">Reiniciando...</string>
+    <string name="rebooting_wait">Aguarde o sistema voltar.</string>
+    <string name="seconds_short">%ds</string>
+
 </resources>
