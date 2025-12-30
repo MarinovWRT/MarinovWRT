@@ -9,8 +9,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -26,8 +30,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class RouterManagementActivity : ComponentActivity() {
@@ -48,94 +54,288 @@ class RouterManagementActivity : ComponentActivity() {
     }
 }
 
-// Data classes para estado de edição
-data class EditRadioTarget(val radioName: String, val ifaceSection: String)
+// Estados de Navegação
+enum class ManagementScreenState {
+    DASHBOARD, WIFI_LIST, CLIENTS_LIST
+}
+
+data class EditRadioTarget(val radioName: String, val ifaceSection: String, val bandTag: String)
 data class EditSsidTarget(val sectionFullName: String, val currentSsid: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RouterManagementScreen(initialHostname: String, onBack: () -> Unit) {
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var currentScreen by remember { mutableStateOf(ManagementScreenState.DASHBOARD) }
     var hostname by remember { mutableStateOf(initialHostname) }
     var editingRadioTarget by remember { mutableStateOf<EditRadioTarget?>(null) }
     var editingSsidTarget by remember { mutableStateOf<EditSsidTarget?>(null) }
 
-    val tabs = listOf(
-        stringResource(R.string.tab_status),
-        stringResource(R.string.tab_wifi),
-        stringResource(R.string.tab_clients)
-    )
+    // Estado para Reboot
+    var showRebootConfirm by remember { mutableStateOf(false) }
+    var isRebooting by remember { mutableStateOf(false) }
+    var rebootTimer by remember { mutableIntStateOf(120) }
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    // Verificação de Conexão SSH
     LaunchedEffect(Unit) {
         hostname = RouterManagementCommands.getRouterHostnameInternal()
+        while (true) {
+            delay(5000)
+            // Só verifica a conexão se NÃO estiver reiniciando.
+            // Se estiver reiniciando, a queda da conexão é esperada.
+            if (!isRebooting && !RouterManagementCommands.isSessionActive()) {
+                Toast.makeText(context, context.getString(R.string.connection_lost), Toast.LENGTH_LONG).show()
+                onBack() // Encerra a activity e volta para reconectar
+                break
+            }
+        }
     }
 
-    BackHandler(enabled = editingRadioTarget != null || editingSsidTarget != null) {
+    // Controle do Botão Voltar
+    BackHandler {
         when {
+            isRebooting -> { /* Impede voltar durante reboot */ }
             editingSsidTarget != null -> editingSsidTarget = null
             editingRadioTarget != null -> editingRadioTarget = null
+            currentScreen != ManagementScreenState.DASHBOARD -> currentScreen = ManagementScreenState.DASHBOARD
+            else -> onBack()
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    val titleText = when {
-                        editingSsidTarget != null -> stringResource(R.string.edit_ssid_title, editingSsidTarget!!.currentSsid)
-                        editingRadioTarget != null -> stringResource(R.string.radio_title, editingRadioTarget!!.radioName)
-                        else -> hostname
-                    }
-                    Text(text = titleText, style = MaterialTheme.typography.titleMedium)
-                },
-                navigationIcon = {
-                    IconButton(onClick = {
-                        when {
-                            editingSsidTarget != null -> editingSsidTarget = null
-                            editingRadioTarget != null -> editingRadioTarget = null
-                            else -> onBack()
-                        }
-                    }) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = stringResource(R.string.back_desc))
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                )
-            )
+    // Utilitário
+    fun getElegantBandName(tag: String): String {
+        return when (tag) {
+            "2g" -> "2.4GHz"
+            "5g" -> "5GHz"
+            "6g" -> "6GHz"
+            else -> tag
         }
-    ) { padding ->
-        Box(modifier = Modifier.padding(padding)) {
-            when {
-                editingSsidTarget != null -> SsidSettingsScreen(editingSsidTarget!!) { editingSsidTarget = null }
-                editingRadioTarget != null -> RadioSettingsScreen(editingRadioTarget!!) { editingRadioTarget = null }
-                else -> {
-                    Column {
-                        TabRow(selectedTabIndex = selectedTab) {
-                            tabs.forEachIndexed { index, title ->
-                                Tab(
-                                    selected = selectedTab == index,
-                                    onClick = { selectedTab = index },
-                                    text = { Text(text = title) }
-                                )
-                            }
+    }
+
+    if (isRebooting) {
+        // TELA DE REBOOT (Fullscreen)
+        RebootTimerScreen(seconds = rebootTimer)
+        // Timer Logic
+        LaunchedEffect(Unit) {
+            while (rebootTimer > 0) {
+                delay(1000)
+                rebootTimer--
+            }
+            // Ao final do timer, desconecta forçadamente (limpeza) e volta
+            RouterManagementCommands.disconnect()
+            onBack()
+        }
+    } else {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        val titleText = when {
+                            editingSsidTarget != null -> stringResource(R.string.edit_ssid_title, editingSsidTarget!!.currentSsid)
+                            editingRadioTarget != null -> stringResource(R.string.radio_title, getElegantBandName(editingRadioTarget!!.bandTag))
+                            currentScreen == ManagementScreenState.WIFI_LIST -> stringResource(R.string.tab_wifi)
+                            currentScreen == ManagementScreenState.CLIENTS_LIST -> stringResource(R.string.tab_clients)
+                            else -> "" // No Dashboard o título fica no body customizado
                         }
-                        Box(modifier = Modifier.weight(1f)) {
-                            when (selectedTab) {
-                                0 -> StatusTab(hostname)
-                                1 -> WifiTab(
-                                    onEditRadio = { radio, section -> editingRadioTarget = EditRadioTarget(radio, section) },
-                                    onEditSsid = { section, ssid -> editingSsidTarget = EditSsidTarget(section, ssid) }
-                                )
-                                2 -> ClientsTab()
+                        if (titleText.isNotEmpty()) Text(titleText, style = MaterialTheme.typography.titleMedium)
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = {
+                            when {
+                                editingSsidTarget != null -> editingSsidTarget = null
+                                editingRadioTarget != null -> editingRadioTarget = null
+                                currentScreen != ManagementScreenState.DASHBOARD -> currentScreen = ManagementScreenState.DASHBOARD
+                                else -> onBack()
                             }
+                        }) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = stringResource(R.string.back_desc))
                         }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    )
+                )
+            }
+        ) { padding ->
+            Box(modifier = Modifier.padding(padding)) {
+                when {
+                    editingSsidTarget != null -> SsidSettingsScreen(editingSsidTarget!!) { editingSsidTarget = null }
+                    editingRadioTarget != null -> RadioSettingsScreen(editingRadioTarget!!) { editingRadioTarget = null }
+                    currentScreen == ManagementScreenState.WIFI_LIST -> WifiTab(
+                        onEditRadio = { radio, section, band -> editingRadioTarget = EditRadioTarget(radio, section, band) },
+                        onEditSsid = { section, ssid -> editingSsidTarget = EditSsidTarget(section, ssid) }
+                    )
+                    currentScreen == ManagementScreenState.CLIENTS_LIST -> ClientsTab()
+                    currentScreen == ManagementScreenState.DASHBOARD -> DashboardScreen(
+                        hostname = hostname,
+                        onOpenWifi = { currentScreen = ManagementScreenState.WIFI_LIST },
+                        onOpenClients = { currentScreen = ManagementScreenState.CLIENTS_LIST },
+                        onReboot = { showRebootConfirm = true }
+                    )
+                }
+            }
+        }
+
+        // Dialogo de Confirmação de Reboot
+        if (showRebootConfirm) {
+            AlertDialog(
+                onDismissRequest = { showRebootConfirm = false },
+                title = { Text(stringResource(R.string.reboot_confirm_title)) },
+                text = { Text(stringResource(R.string.reboot_confirm_msg)) },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showRebootConfirm = false
+                            isRebooting = true
+                            scope.launch { RouterManagementCommands.rebootRouter() }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Text(stringResource(R.string.reboot_router))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showRebootConfirm = false }) {
+                        Text(stringResource(R.string.btn_cancel))
                     }
                 }
+            )
+        }
+    }
+}
+
+@Composable
+fun DashboardScreen(hostname: String, onOpenWifi: () -> Unit, onOpenClients: () -> Unit, onReboot: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(16.dp)
+    ) {
+        // Cabeçalho Customizado
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(bottom = 24.dp, top = 8.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(56.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Router,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(16.dp))
+            Column {
+                Text(
+                    text = stringResource(R.string.management_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = stringResource(R.string.host_label, hostname),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+        }
+
+        // Grid de Cartões
+        val cards = listOf(
+            Triple(stringResource(R.string.tab_wifi), Icons.Default.Wifi, onOpenWifi),
+            Triple(stringResource(R.string.tab_clients), Icons.Default.Devices, onOpenClients),
+            Triple(stringResource(R.string.reboot_router), Icons.Default.PowerSettingsNew, onReboot)
+        )
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            items(cards) { (title, icon, action) ->
+                DashboardCard(title, icon, action)
             }
         }
     }
 }
+
+@Composable
+fun DashboardCard(title: String, icon: ImageVector, onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.aspectRatio(1f), // Card Quadrado
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(16.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(48.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+fun RebootTimerScreen(seconds: Int) {
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = stringResource(R.string.rebooting_title),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(48.dp))
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(200.dp)) {
+                CircularProgressIndicator(
+                    progress = { seconds / 120f },
+                    modifier = Modifier.fillMaxSize(),
+                    strokeWidth = 12.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                )
+                Text(
+                    text = stringResource(R.string.seconds_short, seconds),
+                    style = MaterialTheme.typography.displayMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(modifier = Modifier.height(48.dp))
+            Text(
+                text = stringResource(R.string.rebooting_wait),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.secondary
+            )
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------------------
+// COMPONENTES DE EDIÇÃO (Lógica mantida)
+// -----------------------------------------------------------------------------------------
 
 @Composable
 fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
@@ -146,8 +346,7 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
     var passwordVisible by remember { mutableStateOf(false) }
     var passwordTouched by remember { mutableStateOf(false) }
 
-    val msgSuccess = stringResource(R.string.save_ssid_success)
-    val msgError = stringResource(R.string.save_ssid_error)
+    var showDeleteDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(target) {
         config = RouterManagementCommands.getSsidConfig(target.sectionFullName)
@@ -159,6 +358,8 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
         val isNetworkOpen = config!!.encryption == "none"
         val passwordLength = config!!.key.length
         val isPasswordValid = isNetworkOpen || (passwordLength in 8..63)
+        val mobilityDomainRegex = Regex("^[0-9A-Fa-f]{4}$")
+        val isMobilityDomainValid = config!!.mobilityDomain.matches(mobilityDomainRegex)
 
         Column(
             modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
@@ -241,6 +442,70 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
                     checked = config!!.isolate,
                     onCheckedChange = { config = config!!.copy(isolate = it) }
                 )
+
+                HorizontalDivider()
+
+                Text(stringResource(R.string.roaming_header), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+
+                CardSwitchRow(
+                    title = stringResource(R.string.enable_80211r),
+                    subtitle = "",
+                    checked = config!!.ieee80211r,
+                    onCheckedChange = { config = config!!.copy(ieee80211r = it) }
+                )
+
+                if (config!!.ieee80211r) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f))
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OutlinedTextField(
+                                value = config!!.nasid,
+                                onValueChange = { config = config!!.copy(nasid = it) },
+                                label = { Text(stringResource(R.string.nas_id_label)) },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
+                            OutlinedTextField(
+                                value = config!!.mobilityDomain,
+                                onValueChange = { config = config!!.copy(mobilityDomain = it.uppercase().take(4)) },
+                                label = { Text(stringResource(R.string.mobility_domain_label)) },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                isError = !isMobilityDomainValid,
+                                supportingText = {
+                                    if (!isMobilityDomainValid) {
+                                        Text(stringResource(R.string.mobility_domain_error), color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            )
+                            Text(stringResource(R.string.ft_protocol_label), style = MaterialTheme.typography.bodyMedium)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = !config!!.ftOverDs, onClick = { config = config!!.copy(ftOverDs = false) })
+                                Text(stringResource(R.string.ft_over_air), modifier = Modifier.padding(end = 16.dp))
+                                RadioButton(selected = config!!.ftOverDs, onClick = { config = config!!.copy(ftOverDs = true) })
+                                Text(stringResource(R.string.ft_over_ds))
+                            }
+                            CardSwitchRow(
+                                title = stringResource(R.string.enable_80211k),
+                                subtitle = "",
+                                checked = config!!.ieee80211k,
+                                onCheckedChange = { config = config!!.copy(ieee80211k = it) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Button(
+                onClick = { showDeleteDialog = true },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+            ) {
+                Text(stringResource(R.string.delete_ssid_btn))
             }
 
             Button(
@@ -250,21 +515,71 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
                         val success = RouterManagementCommands.saveSsidConfig(config!!)
                         isSaving = false
                         if (success) {
-                            Toast.makeText(context, msgSuccess, Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, context.getString(R.string.save_ssid_success), Toast.LENGTH_LONG).show()
                             onSaved()
                         } else {
-                            Toast.makeText(context, msgError, Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, context.getString(R.string.save_ssid_error), Toast.LENGTH_LONG).show()
                         }
                     }
                 },
                 modifier = Modifier.fillMaxWidth().height(56.dp),
-                enabled = !isSaving && (config!!.disabled || isPasswordValid)
+                enabled = !isSaving && (config!!.disabled || (isPasswordValid && (!config!!.ieee80211r || isMobilityDomainValid)))
             ) {
                 if (isSaving) CircularProgressIndicator(modifier = Modifier.size(24.dp))
                 else Text(stringResource(R.string.btn_save_changes))
             }
         }
     }
+
+    if (showDeleteDialog && config != null) {
+        DeleteConfirmationDialog(
+            ssidName = config!!.ssid,
+            onConfirm = {
+                showDeleteDialog = false
+                isSaving = true
+                scope.launch {
+                    val success = RouterManagementCommands.deleteSsid(config!!.section)
+                    isSaving = false
+                    if (success) {
+                        Toast.makeText(context, "SSID Deletado", Toast.LENGTH_SHORT).show()
+                        onSaved()
+                    }
+                }
+            },
+            onDismiss = { showDeleteDialog = false }
+        )
+    }
+}
+
+@Composable
+fun DeleteConfirmationDialog(ssidName: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    var ticks by remember { mutableIntStateOf(15) }
+    LaunchedEffect(Unit) {
+        while (ticks > 0) {
+            delay(1000)
+            ticks--
+        }
+    }
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text(stringResource(R.string.delete_ssid_title, ssidName), color = MaterialTheme.colorScheme.error) },
+        text = {
+            if (ticks > 0) Text(stringResource(R.string.delete_ssid_msg, ticks))
+            else Text(stringResource(R.string.delete_ssid_msg_ready))
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = ticks == 0,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+            ) {
+                Text(stringResource(R.string.btn_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.btn_cancel_caps)) }
+        }
+    )
 }
 
 @Composable
@@ -276,7 +591,9 @@ fun CardSwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedCh
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(16.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(title, fontWeight = FontWeight.Bold)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                if (subtitle.isNotEmpty()) {
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                }
             }
             Switch(checked = checked, onCheckedChange = onCheckedChange)
         }
@@ -290,9 +607,6 @@ fun RadioSettingsScreen(target: EditRadioTarget, onSaved: () -> Unit) {
     var config by remember { mutableStateOf<RouterManagementCommands.RadioConfig?>(null) }
     var isSaving by remember { mutableStateOf(false) }
 
-    val msgSuccess = stringResource(R.string.save_radio_success)
-    val msgError = stringResource(R.string.save_radio_error)
-
     LaunchedEffect(target) {
         config = RouterManagementCommands.getRadioConfig(target.radioName, target.ifaceSection)
     }
@@ -304,29 +618,24 @@ fun RadioSettingsScreen(target: EditRadioTarget, onSaved: () -> Unit) {
             modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            Text(stringResource(R.string.radio_config_title, config!!.bandTag), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-
             DropdownSelector(
                 label = stringResource(R.string.wifi_channel),
                 options = config!!.supportedChannels,
                 selectedOption = config!!.channel,
                 onOptionSelected = { config = config!!.copy(channel = it) }
             )
-
             DropdownSelector(
                 label = stringResource(R.string.channel_width),
                 options = config!!.supportedHtModes,
                 selectedOption = config!!.htmode,
                 onOptionSelected = { config = config!!.copy(htmode = it) }
             )
-
             CardSwitchRow(
                 title = stringResource(R.string.wmm_mode),
                 subtitle = stringResource(R.string.wmm_desc),
                 checked = config!!.wmm,
                 onCheckedChange = { config = config!!.copy(wmm = it) }
             )
-
             Button(
                 onClick = {
                     isSaving = true
@@ -334,10 +643,10 @@ fun RadioSettingsScreen(target: EditRadioTarget, onSaved: () -> Unit) {
                         val success = RouterManagementCommands.saveRadioConfig(config!!)
                         isSaving = false
                         if (success) {
-                            Toast.makeText(context, msgSuccess, Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, context.getString(R.string.save_radio_success), Toast.LENGTH_LONG).show()
                             onSaved()
                         } else {
-                            Toast.makeText(context, msgError, Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, context.getString(R.string.save_radio_error), Toast.LENGTH_LONG).show()
                         }
                     }
                 },
@@ -381,43 +690,7 @@ fun DropdownSelector(label: String, options: List<String>, selectedOption: Strin
 }
 
 @Composable
-fun StatusTab(hostname: String) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    var isRebooting by remember { mutableStateOf(false) }
-    val msgReboot = stringResource(R.string.rebooting_msg)
-
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(Icons.Default.Router, null, Modifier.size(80.dp), tint = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(16.dp))
-        Text(stringResource(R.string.management_title), style = MaterialTheme.typography.headlineSmall)
-        Text(stringResource(R.string.host_label, hostname), color = MaterialTheme.colorScheme.outline)
-        Spacer(Modifier.height(48.dp))
-        Button(
-            onClick = {
-                isRebooting = true
-                scope.launch {
-                    RouterManagementCommands.rebootRouter()
-                    Toast.makeText(context, msgReboot, Toast.LENGTH_SHORT).show()
-                }
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-            enabled = !isRebooting
-        ) {
-            Icon(Icons.Default.PowerSettingsNew, null)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.reboot_router))
-        }
-    }
-}
-
-@Composable
-fun WifiTab(onEditRadio: (String, String) -> Unit, onEditSsid: (String, String) -> Unit) {
+fun WifiTab(onEditRadio: (String, String, String) -> Unit, onEditSsid: (String, String) -> Unit) {
     var radios by remember { mutableStateOf<List<RouterManagementCommands.WifiInterface>?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -444,17 +717,25 @@ fun WifiTab(onEditRadio: (String, String) -> Unit, onEditSsid: (String, String) 
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                items(radios!!) { radio -> WifiRadioGroup(radio, onEditRadio, onEditSsid) }
+                items(radios!!) { radio ->
+                    val rawBandTag = when(radio.frequencyBand) {
+                        "2.4GHz" -> "2g"
+                        "5GHz" -> "5g"
+                        "6GHz" -> "6g"
+                        else -> "2g"
+                    }
+                    WifiRadioGroup(radio, rawBandTag, onEditRadio, onEditSsid)
+                }
             }
         }
     }
 }
 
 @Composable
-fun WifiRadioGroup(radio: RouterManagementCommands.WifiInterface, onEditRadio: (String, String) -> Unit, onEditSsid: (String, String) -> Unit) {
+fun WifiRadioGroup(radio: RouterManagementCommands.WifiInterface, rawBandTag: String, onEditRadio: (String, String, String) -> Unit, onEditSsid: (String, String) -> Unit) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().clickable { onEditRadio(radio.radio, radio.ifaceSection) }.padding(vertical = 8.dp, horizontal = 4.dp),
+            modifier = Modifier.fillMaxWidth().clickable { onEditRadio(radio.radio, radio.ifaceSection, rawBandTag) }.padding(vertical = 8.dp, horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(Icons.Default.SettingsInputAntenna, null, modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
@@ -463,7 +744,7 @@ fun WifiRadioGroup(radio: RouterManagementCommands.WifiInterface, onEditRadio: (
                 Text(text = "${radio.frequencyBand} - ${radio.radio}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(text = stringResource(R.string.current_channel, radio.channel), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary)
             }
-            IconButton(onClick = { onEditRadio(radio.radio, radio.ifaceSection) }) {
+            IconButton(onClick = { onEditRadio(radio.radio, radio.ifaceSection, rawBandTag) }) {
                 Icon(Icons.Default.Edit, null, tint = MaterialTheme.colorScheme.primary)
             }
         }

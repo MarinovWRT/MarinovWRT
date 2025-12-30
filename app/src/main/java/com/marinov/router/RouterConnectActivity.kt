@@ -22,11 +22,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.launch
 import java.net.Inet4Address
 
@@ -54,6 +57,7 @@ fun RouterConnectScreen(onConnectSuccess: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("router_prefs", Context.MODE_PRIVATE) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var routerList by remember { mutableStateOf<List<RouterManagementCommands.RouterDevice>>(emptyList()) }
     var isScanning by remember { mutableStateOf(false) }
@@ -93,12 +97,24 @@ fun RouterConnectScreen(onConnectSuccess: (String) -> Unit) {
 
         scope.launch {
             val result = RouterManagementCommands.scanForRouters(ipToScan)
-            // Agora a lista é sempre atualizada com o resultado da busca,
-            // garantindo que se um roteador sumir da rede, ele suma da tela.
             routerList = result
-
             isScanning = false
             isPullRefreshing = false
+        }
+    }
+
+    // CORREÇÃO: Observar o ciclo de vida para recarregar ao voltar (ON_RESUME)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                // Ao voltar para esta tela, se a lista estiver vazia ou antiga,
+                // podemos disparar um novo scan para garantir que está tudo atualizado.
+                startScan(isPull = false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -129,7 +145,6 @@ fun RouterConnectScreen(onConnectSuccess: (String) -> Unit) {
                     .padding(16.dp)
             ) {
                 if (routerList.isEmpty()) {
-                    // Centralização vertical e horizontal para estado vazio
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -138,7 +153,6 @@ fun RouterConnectScreen(onConnectSuccess: (String) -> Unit) {
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             if (isScanning && !isPullRefreshing) {
-                                // Mostra loading circular apenas no escaneamento inicial (sem pull-to-refresh)
                                 CircularProgressIndicator(modifier = Modifier.size(48.dp))
                                 Spacer(modifier = Modifier.height(24.dp))
                                 Text(
@@ -154,7 +168,6 @@ fun RouterConnectScreen(onConnectSuccess: (String) -> Unit) {
                                     textAlign = TextAlign.Center
                                 )
                             } else {
-                                // Ícone e mensagem de "não encontrado" (visível inclusive durante o pull-to-refresh vazio)
                                 Icon(
                                     Icons.Default.Router,
                                     null,
@@ -179,7 +192,6 @@ fun RouterConnectScreen(onConnectSuccess: (String) -> Unit) {
                         }
                     }
                 } else {
-                    // Lista de dispositivos encontrados
                     Text(
                         stringResource(R.string.found_devices),
                         style = MaterialTheme.typography.labelLarge,
@@ -278,10 +290,6 @@ fun RouterConnectScreen(onConnectSuccess: (String) -> Unit) {
                 }
             }
         )
-    }
-
-    LaunchedEffect(Unit) {
-        if (routerList.isEmpty()) startScan(isPull = false)
     }
 }
 

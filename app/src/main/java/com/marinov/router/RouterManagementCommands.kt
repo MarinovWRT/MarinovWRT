@@ -55,10 +55,19 @@ object RouterManagementCommands {
         var key: String,
         var hidden: Boolean,
         var isolate: Boolean,
-        var disabled: Boolean
+        var disabled: Boolean,
+        var ieee80211r: Boolean,
+        var nasid: String,
+        var mobilityDomain: String,
+        var ftOverDs: Boolean,
+        var ieee80211k: Boolean
     )
 
     data class ConnectedClient(val hostname: String, val ip: String, val mac: String)
+
+    fun isSessionActive(): Boolean {
+        return sshSession?.isConnected == true
+    }
 
     suspend fun connectToRouter(ip: String, user: String, pass: String): Boolean = withContext(Dispatchers.IO) {
         try {
@@ -359,22 +368,68 @@ object RouterManagementCommands {
     }
 
     suspend fun getSsidConfig(sectionFullName: String): SsidConfig = withContext(Dispatchers.IO) {
-        val ssid = executeRaw("uci get $sectionFullName.ssid").trim()
-        val encryption = executeRaw("uci get $sectionFullName.encryption").trim()
-        val hiddenVal = executeRaw("uci get $sectionFullName.hidden").trim()
-        val isolateVal = executeRaw("uci get $sectionFullName.isolate").trim()
-        val disabledVal = executeRaw("uci get $sectionFullName.disabled").trim()
-        val keyRaw = executeRaw("uci get $sectionFullName.key").trim()
-        val key = if (keyRaw.startsWith("uci:")) "" else keyRaw
+        val uciOutput = executeRaw("uci show $sectionFullName")
+
+        var ssid = ""
+        var encryption = "none"
+        var key = ""
+        var hidden = false
+        var isolate = false
+        var ifaceDisabled = false
+        var ieee80211r = false
+        var nasid = ""
+        var mobilityDomain = ""
+        var ftOverDs = false
+        var ieee80211k = false
+        var deviceName = ""
+
+        uciOutput.lines().forEach { line ->
+            val separatorIndex = line.indexOf('=')
+            if (separatorIndex != -1) {
+                val keyPart = line.substring(0, separatorIndex).trim()
+                val valuePart = line.substring(separatorIndex + 1).trim()
+                val value = valuePart.replace("'", "").replace("\"", "")
+
+                when {
+                    keyPart.endsWith(".ssid") -> ssid = value
+                    keyPart.endsWith(".encryption") -> encryption = value
+                    keyPart.endsWith(".key") -> key = value
+                    keyPart.endsWith(".hidden") -> hidden = value == "1"
+                    keyPart.endsWith(".isolate") -> isolate = value == "1"
+                    keyPart.endsWith(".disabled") -> ifaceDisabled = value == "1"
+                    keyPart.endsWith(".ieee80211r") -> ieee80211r = value == "1"
+                    keyPart.endsWith(".nasid") -> nasid = value
+                    keyPart.endsWith(".mobility_domain") -> mobilityDomain = value
+                    keyPart.endsWith(".ft_over_ds") -> ftOverDs = value == "1"
+                    keyPart.endsWith(".ieee80211k") -> ieee80211k = value == "1"
+                    keyPart.endsWith(".device") -> deviceName = value
+                }
+            }
+        }
+
+        var isRadioDisabled = false
+        if (deviceName.isNotEmpty()) {
+            val radioStatus = executeRaw("uci get wireless.$deviceName.disabled").trim()
+            if (radioStatus == "1") {
+                isRadioDisabled = true
+            }
+        }
+
+        val effectiveDisabled = ifaceDisabled || isRadioDisabled
 
         SsidConfig(
             section = sectionFullName,
             ssid = ssid,
             encryption = encryption,
             key = key,
-            hidden = hiddenVal == "1",
-            isolate = isolateVal == "1",
-            disabled = disabledVal == "1"
+            hidden = hidden,
+            isolate = isolate,
+            disabled = effectiveDisabled,
+            ieee80211r = ieee80211r,
+            nasid = nasid,
+            mobilityDomain = mobilityDomain,
+            ftOverDs = ftOverDs,
+            ieee80211k = ieee80211k
         )
     }
 
@@ -382,22 +437,82 @@ object RouterManagementCommands {
         val commands = mutableListOf<String>()
         val s = config.section
 
-        // Configurações do SSID
         commands.add("uci set $s.ssid='${config.ssid}'")
-        commands.add("uci set $s.disabled='${if (config.disabled) 1 else 0}'")
-        commands.add("uci set $s.hidden='${if (config.hidden) 1 else 0}'")
-        commands.add("uci set $s.encryption='${config.encryption}'")
-        commands.add("uci set $s.isolate='${if (config.isolate) 1 else 0}'")
 
+        if (!config.disabled) {
+            val deviceName = executeRaw("uci get $s.device").trim()
+            if (deviceName.isNotEmpty() && !deviceName.startsWith("uci:")) {
+                commands.add("uci set wireless.$deviceName.disabled='0'")
+            }
+        }
+
+        commands.add("uci set $s.disabled='${if (config.disabled) 1 else 0}'")
+        commands.add("uci set $s.encryption='${config.encryption}'")
         if (config.encryption != "none") {
             commands.add("uci set $s.key='${config.key}'")
         } else {
-            // Removemos a chave para evitar conflitos na recarga, sem parar a execução se falhar
             commands.add("uci delete $s.key 2>/dev/null")
         }
 
-        // COMMIT E RELOAD OBRIGATÓRIOS
-        // Usamos ';' em vez de '&&' para garantir que commit e reload ocorram mesmo se um uci set falhar.
+        commands.add("uci set $s.hidden='${if (config.hidden) 1 else 0}'")
+        commands.add("uci set $s.isolate='${if (config.isolate) 1 else 0}'")
+
+        if (config.ieee80211r) {
+            commands.add("uci del $s.hidden")
+            commands.add("uci del $s.wmm")
+            commands.add("uci del $s.isolate")
+            commands.add("uci set $s.ieee80211r='1'")
+            commands.add("uci set $s.ft_psk_generate_local='1'")
+
+            commands.add("uci set $s.nasid='${config.nasid}'")
+            commands.add("uci set $s.mobility_domain='${config.mobilityDomain}'")
+
+            if (config.ftOverDs) {
+                commands.add("uci set $s.ft_over_ds='1'")
+            } else {
+                commands.add("uci set $s.ft_over_ds='0'")
+            }
+
+        } else {
+            commands.add("uci set $s.ieee80211r='0'")
+            commands.add("uci del $s.ieee80211r")
+            commands.add("uci del $s.ft_over_ds")
+            commands.add("uci del $s.ft_psk_generate_local")
+            commands.add("uci del $s.nasid")
+            commands.add("uci del $s.mobility_domain")
+        }
+
+        if (config.ieee80211r && config.ieee80211k) {
+            commands.add("uci set $s.ieee80211k='1'")
+            commands.add("uci set $s.wnm_sleep_mode='1'")
+            commands.add("uci set $s.wnm_sleep_mode_no_keys='1'")
+            commands.add("uci set $s.bss_transition='1'")
+            commands.add("uci set $s.proxy_arp='1'")
+            commands.add("uci set $s.rrm_neighbor_report='1'")
+            commands.add("uci del $s.rrm_beacon_report")
+            commands.add("uci set $s.time_advertisement='2'")
+        } else {
+            commands.add("uci set $s.ieee80211k='0'")
+            commands.add("uci del $s.wnm_sleep_mode")
+            commands.add("uci del $s.wnm_sleep_mode_no_keys")
+            commands.add("uci del $s.bss_transition")
+            commands.add("uci del $s.proxy_arp")
+            commands.add("uci del $s.time_advertisement")
+            commands.add("uci set $s.rrm_neighbor_report='0'")
+            commands.add("uci set $s.rrm_beacon_report='0'")
+        }
+
+        commands.add("uci commit wireless")
+        commands.add("wifi reload")
+
+        val finalCmd = commands.joinToString(" ; ")
+        executeRaw(finalCmd)
+        true
+    }
+
+    suspend fun deleteSsid(sectionName: String): Boolean = withContext(Dispatchers.IO) {
+        val commands = mutableListOf<String>()
+        commands.add("uci del $sectionName")
         commands.add("uci commit wireless")
         commands.add("wifi reload")
 
@@ -418,7 +533,6 @@ object RouterManagementCommands {
             commands.add("uci set wireless.$i.wmm='${if (config.wmm) 1 else 0}'")
         }
 
-        // COMMIT E RELOAD OBRIGATÓRIOS
         commands.add("uci commit wireless")
         commands.add("wifi reload")
 
