@@ -77,6 +77,7 @@ fun RouterManagementScreen(initialHostname: String, onBack: () -> Unit) {
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val connectionLostMessage = stringResource(R.string.connection_lost) // Resolvendo string para evitar Lint warning
 
     // Verificação de Conexão SSH
     LaunchedEffect(Unit) {
@@ -86,7 +87,7 @@ fun RouterManagementScreen(initialHostname: String, onBack: () -> Unit) {
             // Só verifica a conexão se NÃO estiver reiniciando.
             // Se estiver reiniciando, a queda da conexão é esperada.
             if (!isRebooting && !RouterManagementCommands.isSessionActive()) {
-                Toast.makeText(context, context.getString(R.string.connection_lost), Toast.LENGTH_LONG).show()
+                Toast.makeText(context, connectionLostMessage, Toast.LENGTH_LONG).show() // Usando a string resolvida
                 onBack() // Encerra a activity e volta para reconectar
                 break
             }
@@ -348,6 +349,11 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
 
     var showDeleteDialog by remember { mutableStateOf(false) }
 
+    // Strings de Toast (para evitar o lint warning de LocalContext.current em LaunchedEffect/scope.launch)
+    val saveSuccessMsg = stringResource(R.string.save_ssid_success)
+    val saveErrorMsg = stringResource(R.string.save_ssid_error)
+    val ssidDeletedMsg = "SSID Deletado" // Mantido por não ter R.string associado, mas movido para fora do scope.launch
+
     LaunchedEffect(target) {
         config = RouterManagementCommands.getSsidConfig(target.sectionFullName)
     }
@@ -515,10 +521,10 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
                         val success = RouterManagementCommands.saveSsidConfig(config!!)
                         isSaving = false
                         if (success) {
-                            Toast.makeText(context, context.getString(R.string.save_ssid_success), Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, saveSuccessMsg, Toast.LENGTH_LONG).show() // Usando string resolvida
                             onSaved()
                         } else {
-                            Toast.makeText(context, context.getString(R.string.save_ssid_error), Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, saveErrorMsg, Toast.LENGTH_LONG).show() // Usando string resolvida
                         }
                     }
                 },
@@ -541,7 +547,7 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
                     val success = RouterManagementCommands.deleteSsid(config!!.section)
                     isSaving = false
                     if (success) {
-                        Toast.makeText(context, "SSID Deletado", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, ssidDeletedMsg, Toast.LENGTH_SHORT).show() // Usando string resolvida
                         onSaved()
                     }
                 }
@@ -607,6 +613,10 @@ fun RadioSettingsScreen(target: EditRadioTarget, onSaved: () -> Unit) {
     var config by remember { mutableStateOf<RouterManagementCommands.RadioConfig?>(null) }
     var isSaving by remember { mutableStateOf(false) }
 
+    // Strings de Toast (para evitar o lint warning de LocalContext.current em scope.launch)
+    val saveRadioSuccessMsg = stringResource(R.string.save_radio_success)
+    val saveRadioErrorMsg = stringResource(R.string.save_radio_error)
+
     LaunchedEffect(target) {
         config = RouterManagementCommands.getRadioConfig(target.radioName, target.ifaceSection)
     }
@@ -630,6 +640,25 @@ fun RadioSettingsScreen(target: EditRadioTarget, onSaved: () -> Unit) {
                 selectedOption = config!!.htmode,
                 onOptionSelected = { config = config!!.copy(htmode = it) }
             )
+
+            // Novo seletor de País
+            // Lógica: Mapeia o código atual para o nome visível, e ao selecionar, mapeia o nome de volta para o código
+            val currentCountryName = RouterManagementCommands.countryList
+                .find { it.code == config!!.countryCode }?.name ?: "Driver Default"
+
+            val countryNames = RouterManagementCommands.countryList.map { it.name }
+
+            DropdownSelector(
+                label = stringResource(R.string.country_code_label),
+                options = countryNames,
+                selectedOption = currentCountryName,
+                onOptionSelected = { selectedName ->
+                    val selectedCode = RouterManagementCommands.countryList
+                        .find { it.name == selectedName }?.code ?: ""
+                    config = config!!.copy(countryCode = selectedCode)
+                }
+            )
+
             CardSwitchRow(
                 title = stringResource(R.string.wmm_mode),
                 subtitle = stringResource(R.string.wmm_desc),
@@ -643,10 +672,10 @@ fun RadioSettingsScreen(target: EditRadioTarget, onSaved: () -> Unit) {
                         val success = RouterManagementCommands.saveRadioConfig(config!!)
                         isSaving = false
                         if (success) {
-                            Toast.makeText(context, context.getString(R.string.save_radio_success), Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, saveRadioSuccessMsg, Toast.LENGTH_LONG).show() // Usando string resolvida
                             onSaved()
                         } else {
-                            Toast.makeText(context, context.getString(R.string.save_radio_error), Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, saveRadioErrorMsg, Toast.LENGTH_LONG).show() // Usando string resolvida
                         }
                     }
                 },
@@ -677,7 +706,10 @@ fun DropdownSelector(label: String, options: List<String>, selectedOption: Strin
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             modifier = Modifier.menuAnchor().fillMaxWidth()
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
             options.forEach { option ->
                 DropdownMenuItem(
                     text = { Text(option) },
