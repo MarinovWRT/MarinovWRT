@@ -26,12 +26,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -78,18 +80,19 @@ fun RouterManagementScreen(initialHostname: String, onBack: () -> Unit) {
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val connectionLostMessage = stringResource(R.string.connection_lost) // Resolvendo string para evitar Lint warning
+    val connectionLostMessage = stringResource(R.string.connection_lost)
+
+    // Scroll Behavior para Material 3 Expressive (Large Top Bar colapsável)
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     // Verificação de Conexão SSH
     LaunchedEffect(Unit) {
         hostname = RouterManagementCommands.getRouterHostnameInternal()
         while (true) {
             delay(5000)
-            // Só verifica a conexão se NÃO estiver reiniciando.
-            // Se estiver reiniciando, a queda da conexão é esperada.
             if (!isRebooting && !RouterManagementCommands.isSessionActive()) {
-                Toast.makeText(context, connectionLostMessage, Toast.LENGTH_LONG).show() // Usando a string resolvida
-                onBack() // Encerra a activity e volta para reconectar
+                Toast.makeText(context, connectionLostMessage, Toast.LENGTH_LONG).show()
+                onBack()
                 break
             }
         }
@@ -117,31 +120,54 @@ fun RouterManagementScreen(initialHostname: String, onBack: () -> Unit) {
     }
 
     if (isRebooting) {
-        // TELA DE REBOOT (Fullscreen)
         RebootTimerScreen(seconds = rebootTimer)
-        // Timer Logic
         LaunchedEffect(Unit) {
             while (rebootTimer > 0) {
                 delay(1000)
                 rebootTimer--
             }
-            // Ao final do timer, desconecta forçadamente (limpeza) e volta
             RouterManagementCommands.disconnect()
             onBack()
         }
     } else {
         Scaffold(
+            modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
             topBar = {
-                TopAppBar(
+                // Design Material 3 Expressive com LargeTopAppBar
+                LargeTopAppBar(
                     title = {
-                        val titleText = when {
-                            editingSsidTarget != null -> stringResource(R.string.edit_ssid_title, editingSsidTarget!!.currentSsid)
-                            editingRadioTarget != null -> stringResource(R.string.radio_title, getElegantBandName(editingRadioTarget!!.bandTag))
-                            currentScreen == ManagementScreenState.WIFI_LIST -> stringResource(R.string.tab_wifi)
-                            currentScreen == ManagementScreenState.CLIENTS_LIST -> stringResource(R.string.tab_clients)
-                            else -> "" // No Dashboard o título fica no body customizado
+                        Column {
+                            val titleText = when {
+                                editingSsidTarget != null -> editingSsidTarget!!.currentSsid
+                                editingRadioTarget != null -> getElegantBandName(editingRadioTarget!!.bandTag)
+                                currentScreen == ManagementScreenState.WIFI_LIST -> stringResource(R.string.tab_wifi)
+                                currentScreen == ManagementScreenState.CLIENTS_LIST -> stringResource(R.string.tab_clients)
+                                else -> stringResource(R.string.management_title)
+                            }
+
+                            Text(
+                                text = titleText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            // Subtítulo contextual (Ex: Hostname no Dashboard, ou tipo de config)
+                            val subtitleText = when {
+                                editingSsidTarget != null -> "Configurações de Rede"
+                                editingRadioTarget != null -> "Configurações de Rádio"
+                                currentScreen == ManagementScreenState.DASHBOARD -> "Host: $hostname"
+                                else -> null
+                            }
+
+                            if (subtitleText != null) {
+                                Text(
+                                    text = subtitleText,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Normal
+                                )
+                            }
                         }
-                        if (titleText.isNotEmpty()) Text(titleText, style = MaterialTheme.typography.titleMedium)
                     },
                     navigationIcon = {
                         IconButton(onClick = {
@@ -155,8 +181,10 @@ fun RouterManagementScreen(initialHostname: String, onBack: () -> Unit) {
                             Icon(Icons.Default.ArrowBack, contentDescription = stringResource(R.string.back_desc))
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    scrollBehavior = scrollBehavior,
+                    colors = TopAppBarDefaults.largeTopAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surface
                     )
                 )
             }
@@ -171,7 +199,6 @@ fun RouterManagementScreen(initialHostname: String, onBack: () -> Unit) {
                     )
                     currentScreen == ManagementScreenState.CLIENTS_LIST -> ClientsTab()
                     currentScreen == ManagementScreenState.DASHBOARD -> DashboardScreen(
-                        hostname = hostname,
                         onOpenWifi = { currentScreen = ManagementScreenState.WIFI_LIST },
                         onOpenClients = { currentScreen = ManagementScreenState.CLIENTS_LIST },
                         onReboot = { showRebootConfirm = true }
@@ -180,7 +207,6 @@ fun RouterManagementScreen(initialHostname: String, onBack: () -> Unit) {
             }
         }
 
-        // Dialogo de Confirmação de Reboot
         if (showRebootConfirm) {
             AlertDialog(
                 onDismissRequest = { showRebootConfirm = false },
@@ -209,43 +235,14 @@ fun RouterManagementScreen(initialHostname: String, onBack: () -> Unit) {
 }
 
 @Composable
-fun DashboardScreen(hostname: String, onOpenWifi: () -> Unit, onOpenClients: () -> Unit, onReboot: () -> Unit) {
+fun DashboardScreen(onOpenWifi: () -> Unit, onOpenClients: () -> Unit, onReboot: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()) // Permite scroll para ativar efeito da TopBar
     ) {
-        // Cabeçalho Customizado
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(bottom = 24.dp, top = 8.dp)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(56.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Router,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(16.dp))
-            Column {
-                Text(
-                    text = stringResource(R.string.management_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = stringResource(R.string.host_label, hostname),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-            }
-        }
+        // Removemos o cabeçalho duplicado daqui, pois agora está na LargeTopAppBar
 
         // Grid de Cartões
         val cards = listOf(
@@ -257,7 +254,8 @@ fun DashboardScreen(hostname: String, onOpenWifi: () -> Unit, onOpenClients: () 
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.height(500.dp) // Altura fixa necessária dentro de Column com scroll, ou usar weight
         ) {
             items(cards) { (title, icon, action) ->
                 DashboardCard(title, icon, action)
@@ -270,9 +268,10 @@ fun DashboardScreen(hostname: String, onOpenWifi: () -> Unit, onOpenClients: () 
 fun DashboardCard(title: String, icon: ImageVector, onClick: () -> Unit) {
     Card(
         onClick = onClick,
-        modifier = Modifier.aspectRatio(1f), // Card Quadrado
+        modifier = Modifier.aspectRatio(1f),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        shape = RoundedCornerShape(24.dp) // Bordas mais arredondadas (Expressive)
     ) {
         Column(
             modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -288,7 +287,7 @@ fun DashboardCard(title: String, icon: ImageVector, onClick: () -> Unit) {
             Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center
             )
@@ -336,7 +335,7 @@ fun RebootTimerScreen(seconds: Int) {
 }
 
 // -----------------------------------------------------------------------------------------
-// COMPONENTES DE EDIÇÃO (Lógica mantida)
+// COMPONENTES DE EDIÇÃO
 // -----------------------------------------------------------------------------------------
 
 @Composable
@@ -350,10 +349,9 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
 
     var showDeleteDialog by remember { mutableStateOf(false) }
 
-    // Strings de Toast (para evitar o lint warning de LocalContext.current em LaunchedEffect/scope.launch)
     val saveSuccessMsg = stringResource(R.string.save_ssid_success)
     val saveErrorMsg = stringResource(R.string.save_ssid_error)
-    val ssidDeletedMsg = "SSID Deletado" // Mantido por não ter R.string associado, mas movido para fora do scope.launch
+    val ssidDeletedMsg = "SSID Deletado"
 
     LaunchedEffect(target) {
         config = RouterManagementCommands.getSsidConfig(target.sectionFullName)
@@ -372,7 +370,7 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
             modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            Text(stringResource(R.string.network_settings), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+            // Título removido daqui pois já está na LargeTopAppBar
 
             CardSwitchRow(
                 title = stringResource(R.string.enable_wifi),
@@ -389,7 +387,8 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
                 label = { Text(stringResource(R.string.ssid_label)) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                enabled = !config!!.disabled
+                enabled = !config!!.disabled,
+                shape = RoundedCornerShape(12.dp)
             )
 
             if (!config!!.disabled) {
@@ -420,6 +419,7 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
                         singleLine = true,
                         isError = !isPasswordValid && passwordTouched,
                         visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(12.dp),
                         trailingIcon = {
                             val image = if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff
                             IconButton(onClick = { passwordVisible = !passwordVisible }) {
@@ -452,7 +452,7 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
 
                 HorizontalDivider()
 
-                Text(stringResource(R.string.roaming_header), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                Text(stringResource(R.string.roaming_header), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
 
                 CardSwitchRow(
                     title = stringResource(R.string.enable_80211r),
@@ -464,7 +464,8 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
                 if (config!!.ieee80211r) {
                     Card(
                         modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f))
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)),
+                        shape = RoundedCornerShape(16.dp)
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedTextField(
@@ -472,7 +473,8 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
                                 onValueChange = { config = config!!.copy(nasid = it) },
                                 label = { Text(stringResource(R.string.nas_id_label)) },
                                 modifier = Modifier.fillMaxWidth(),
-                                singleLine = true
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp)
                             )
                             OutlinedTextField(
                                 value = config!!.mobilityDomain,
@@ -481,6 +483,7 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                                 isError = !isMobilityDomainValid,
+                                shape = RoundedCornerShape(12.dp),
                                 supportingText = {
                                     if (!isMobilityDomainValid) {
                                         Text(stringResource(R.string.mobility_domain_error), color = MaterialTheme.colorScheme.error)
@@ -510,7 +513,8 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
             Button(
                 onClick = { showDeleteDialog = true },
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                shape = RoundedCornerShape(12.dp)
             ) {
                 Text(stringResource(R.string.delete_ssid_btn))
             }
@@ -522,15 +526,16 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
                         val success = RouterManagementCommands.saveSsidConfig(config!!)
                         isSaving = false
                         if (success) {
-                            Toast.makeText(context, saveSuccessMsg, Toast.LENGTH_LONG).show() // Usando string resolvida
+                            Toast.makeText(context, saveSuccessMsg, Toast.LENGTH_LONG).show()
                             onSaved()
                         } else {
-                            Toast.makeText(context, saveErrorMsg, Toast.LENGTH_LONG).show() // Usando string resolvida
+                            Toast.makeText(context, saveErrorMsg, Toast.LENGTH_LONG).show()
                         }
                     }
                 },
                 modifier = Modifier.fillMaxWidth().height(56.dp),
-                enabled = !isSaving && (config!!.disabled || (isPasswordValid && (!config!!.ieee80211r || isMobilityDomainValid)))
+                enabled = !isSaving && (config!!.disabled || (isPasswordValid && (!config!!.ieee80211r || isMobilityDomainValid))),
+                shape = RoundedCornerShape(16.dp)
             ) {
                 if (isSaving) CircularProgressIndicator(modifier = Modifier.size(24.dp))
                 else Text(stringResource(R.string.btn_save_changes))
@@ -548,7 +553,7 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
                     val success = RouterManagementCommands.deleteSsid(config!!.section)
                     isSaving = false
                     if (success) {
-                        Toast.makeText(context, ssidDeletedMsg, Toast.LENGTH_SHORT).show() // Usando string resolvida
+                        Toast.makeText(context, ssidDeletedMsg, Toast.LENGTH_SHORT).show()
                         onSaved()
                     }
                 }
@@ -593,7 +598,8 @@ fun DeleteConfirmationDialog(ssidName: String, onConfirm: () -> Unit, onDismiss:
 fun CardSwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(16.dp)) {
             Column(Modifier.weight(1f)) {
@@ -614,7 +620,6 @@ fun RadioSettingsScreen(target: EditRadioTarget, onSaved: () -> Unit) {
     var config by remember { mutableStateOf<RouterManagementCommands.RadioConfig?>(null) }
     var isSaving by remember { mutableStateOf(false) }
 
-    // Strings de Toast (para evitar o lint warning de LocalContext.current em scope.launch)
     val saveRadioSuccessMsg = stringResource(R.string.save_radio_success)
     val saveRadioErrorMsg = stringResource(R.string.save_radio_error)
 
@@ -642,8 +647,6 @@ fun RadioSettingsScreen(target: EditRadioTarget, onSaved: () -> Unit) {
                 onOptionSelected = { config = config!!.copy(htmode = it) }
             )
 
-            // Novo seletor de País
-            // Lógica: Mapeia o código atual para o nome visível, e ao selecionar, mapeia o nome de volta para o código
             val currentCountryName = RouterManagementCommands.countryList
                 .find { it.code == config!!.countryCode }?.name ?: "Driver Default"
 
@@ -673,15 +676,16 @@ fun RadioSettingsScreen(target: EditRadioTarget, onSaved: () -> Unit) {
                         val success = RouterManagementCommands.saveRadioConfig(config!!)
                         isSaving = false
                         if (success) {
-                            Toast.makeText(context, saveRadioSuccessMsg, Toast.LENGTH_LONG).show() // Usando string resolvida
+                            Toast.makeText(context, saveRadioSuccessMsg, Toast.LENGTH_LONG).show()
                             onSaved()
                         } else {
-                            Toast.makeText(context, saveRadioErrorMsg, Toast.LENGTH_LONG).show() // Usando string resolvida
+                            Toast.makeText(context, saveRadioErrorMsg, Toast.LENGTH_LONG).show()
                         }
                     }
                 },
                 modifier = Modifier.fillMaxWidth().height(56.dp),
-                enabled = !isSaving
+                enabled = !isSaving,
+                shape = RoundedCornerShape(16.dp)
             ) {
                 if (isSaving) CircularProgressIndicator(modifier = Modifier.size(24.dp))
                 else Text(stringResource(R.string.btn_save_radio))
@@ -705,7 +709,8 @@ fun DropdownSelector(label: String, options: List<String>, selectedOption: Strin
             readOnly = true,
             label = { Text(label) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            modifier = Modifier.menuAnchor().fillMaxWidth()
+            modifier = Modifier.menuAnchor().fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
         )
         ExposedDropdownMenu(
             expanded = expanded,
@@ -789,7 +794,7 @@ fun WifiRadioGroup(radio: RouterManagementCommands.WifiInterface, rawBandTag: St
         }
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(24.dp), // Bordas mais arredondadas (Expressive)
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
         ) {
             Column {
@@ -864,11 +869,11 @@ fun EmptyState(msg: String) {
 fun InfoCard(title: String, subtitle: String, icon: ImageVector, color: Color, label: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(24.dp), // Bordas mais arredondadas (Expressive)
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(modifier = Modifier.size(44.dp), shape = RoundedCornerShape(10.dp), color = color.copy(alpha = 0.1f)) {
+            Surface(modifier = Modifier.size(44.dp), shape = RoundedCornerShape(12.dp), color = color.copy(alpha = 0.1f)) {
                 Box(contentAlignment = Alignment.Center) { Icon(icon, null, tint = color, modifier = Modifier.size(24.dp)) }
             }
             Spacer(Modifier.width(16.dp))
