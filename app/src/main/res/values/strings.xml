@@ -51,6 +51,7 @@
     <string name="channel_width">Largura do Canal (Mode)</string>
     <string name="wmm_mode">WMM Mode</string>
     <string name="wmm_desc">Otimização multimídia (QoS)</string>
+    <string name="country_code_label">País / Região (Country Code)</string>
     <string name="btn_save_radio">Salvar Rádio</string>
     <string name="save_radio_success">Configurações de rádio aplicadas!</string>
     <string name="save_radio_error">Erro ao aplicar configurações.</string>
