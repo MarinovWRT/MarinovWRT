@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -721,6 +722,7 @@ fun DropdownSelector(label: String, options: List<String>, selectedOption: Strin
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WifiTab(onEditRadio: (String, String, String) -> Unit, onEditSsid: (String, String) -> Unit) {
     var radios by remember { mutableStateOf<List<RouterManagementCommands.WifiInterface>?>(null) }
@@ -731,32 +733,37 @@ fun WifiTab(onEditRadio: (String, String, String) -> Unit, onEditSsid: (String, 
 
     if (radios == null) {
         LoadingState(stringResource(R.string.loading_wifi))
-    } else if (radios!!.isEmpty()) {
-        EmptyState(stringResource(R.string.no_wifi_found))
     } else {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.CenterEnd) {
-                IconButton(onClick = {
-                    isRefreshing = true
-                    scope.launch { radios = RouterManagementCommands.getWifiInterfaces(); isRefreshing = false }
-                }) {
-                    if (isRefreshing) CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                    else Icon(Icons.Default.Refresh, stringResource(R.string.refresh_desc))
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = {
+                isRefreshing = true
+                scope.launch {
+                    radios = RouterManagementCommands.getWifiInterfaces()
+                    isRefreshing = false
                 }
-            }
-            LazyColumn(
-                Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                contentPadding = PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
-                items(radios!!) { radio ->
-                    val rawBandTag = when(radio.frequencyBand) {
-                        "2.4GHz" -> "2g"
-                        "5GHz" -> "5g"
-                        "6GHz" -> "6g"
-                        else -> "2g"
+            },
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (radios!!.isEmpty()) {
+                Box(Modifier.fillMaxSize()) {
+                    EmptyState(stringResource(R.string.no_wifi_found))
+                }
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                    contentPadding = PaddingValues(top = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    items(radios!!) { radio ->
+                        val rawBandTag = when (radio.frequencyBand) {
+                            "2.4GHz" -> "2g"
+                            "5GHz" -> "5g"
+                            "6GHz" -> "6g"
+                            else -> "2g"
+                        }
+                        WifiRadioGroup(radio, rawBandTag, onEditRadio, onEditSsid)
                     }
-                    WifiRadioGroup(radio, rawBandTag, onEditRadio, onEditSsid)
                 }
             }
         }
