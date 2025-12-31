@@ -1,6 +1,7 @@
 package com.marinov.router
 
 import com.jcraft.jsch.ChannelExec
+import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
 import kotlinx.coroutines.Dispatchers
@@ -8,6 +9,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Collections
@@ -44,7 +46,7 @@ object RouterManagementCommands {
         var channel: String = "auto",
         var htmode: String = "HT20",
         var wmm: Boolean = true,
-        var countryCode: String = "", // Novo campo: vazio significa driver default
+        var countryCode: String = "",
         val supportedHtModes: List<String> = emptyList(),
         val supportedChannels: List<String> = emptyList()
     )
@@ -65,11 +67,8 @@ object RouterManagementCommands {
     )
 
     data class ConnectedClient(val hostname: String, val ip: String, val mac: String)
-
-    // Estrutura para os países
     data class CountryOption(val code: String, val name: String)
 
-    // Lista extraída do HTML do LuCI fornecido
     val countryList = listOf(
         CountryOption("", "Driver Default"),
         CountryOption("00", "00 - World"),
@@ -375,6 +374,118 @@ object RouterManagementCommands {
         }
     }
 
+    // --- Funcionalidades de Arquivo (SFTP) ---
+
+    suspend fun uploadFile(inputStream: InputStream, remotePath: String, onProgress: (Int) -> Unit): Boolean = withContext(Dispatchers.IO) {
+        val session = sshSession ?: return@withContext false
+        if (!session.isConnected) return@withContext false
+
+        var channel: ChannelSftp? = null
+        try {
+            channel = session.openChannel("sftp") as ChannelSftp
+            channel.connect(5000)
+
+            // Usando modo overwrite
+            channel.put(inputStream, remotePath, ChannelSftp.OVERWRITE)
+            onProgress(100)
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        } finally {
+            channel?.disconnect()
+        }
+    }
+
+    suspend fun runSysupgrade(remotePath: String, keepSettings: Boolean): Boolean {
+        // -v verbose, -n do not save config
+        val args = if (keepSettings) "-v" else "-n -v"
+        // sysupgrade fecha a conexão SSH, então não esperamos um retorno limpo
+        executeRaw("sysupgrade $args $remotePath &")
+        return true
+    }
+
+    // --- Funcionalidades de Configuração Inicial ---
+
+    suspend fun checkInternetConnection(): Boolean = withContext(Dispatchers.IO) {
+        // Ping Google DNS, count 1, timeout 2 sec
+        val result = executeRaw("ping -c 1 -W 2 8.8.8.8")
+        result.contains("bytes from") && !result.contains("100% packet loss")
+    }
+
+    suspend fun configureWanPPPoE(user: String, pass: String) {
+        val cmds = listOf(
+            "uci set network.wan.proto='pppoe'",
+            "uci set network.wan.username='$user'",
+            "uci set network.wan.password='$pass'",
+            "uci set network.wan.ipv6='auto'",
+            "uci set network.wan.norelease='1'",
+            "uci del network.wan6",
+            "uci set network.globals.packet_steering='1'",
+            "uci commit network",
+            "/etc/init.d/network restart"
+        )
+        executeRaw(cmds.joinToString(" ; "))
+    }
+
+    suspend fun configureWanStatic(ip: String, mask: String, gateway: String, dns1: String, dns2: String) {
+        // Cálculo simples de broadcast: Pega os 3 primeiros octetos do IP e adiciona 255
+        // Ex: 192.168.1.50 -> 192.168.1.255
+        val broadcast = try {
+            val parts = ip.split(".")
+            if (parts.size == 4) "${parts[0]}.${parts[1]}.${parts[2]}.255" else "192.168.1.255"
+        } catch (e: Exception) { "192.168.1.255" }
+
+        val cmds = mutableListOf(
+            "uci set network.wan.proto='static'",
+            "uci set network.wan.ipaddr='$ip'",
+            "uci set network.wan.netmask='$mask'",
+            "uci set network.wan.gateway='$gateway'",
+            "uci set network.wan.broadcast='$broadcast'",
+            "uci del network.wan.dns", // Limpa anteriores
+            "uci add_list network.wan.dns='$dns1'"
+        )
+        if (dns2.isNotBlank()) {
+            cmds.add("uci add_list network.wan.dns='$dns2'")
+        }
+        cmds.add("uci del network.wan6")
+        cmds.add("uci set network.globals.packet_steering='1'")
+        cmds.add("uci commit network")
+        cmds.add("/etc/init.d/network restart")
+
+        executeRaw(cmds.joinToString(" ; "))
+    }
+
+    // Correção: Agora aceita o nome do rádio para ativar explicitamente
+    suspend fun updateWifiCredentials(radioName: String, ssidSection: String, newSsid: String, newKey: String, encryption: String) {
+        val cmds = mutableListOf<String>()
+
+        // Habilitar o rádio físico
+        cmds.add("uci set wireless.$radioName.disabled='0'")
+
+        // Habilitar a interface (SSID)
+        cmds.add("uci set $ssidSection.disabled='0'")
+
+        // Configurar SSID e criptografia
+        cmds.add("uci set $ssidSection.ssid='$newSsid'")
+        cmds.add("uci set $ssidSection.encryption='$encryption'")
+
+        if (encryption != "none") {
+            cmds.add("uci set $ssidSection.key='$newKey'")
+        } else {
+            cmds.add("uci del $ssidSection.key")
+        }
+
+        // Não commita ainda, o wizard faz commit no final
+        executeRaw(cmds.joinToString(" ; "))
+    }
+
+    suspend fun applyAndReloadWifi() {
+        executeRaw("uci commit wireless ; wifi reload")
+    }
+
+    // --- Fim Funcionalidades Novas ---
+
     suspend fun scanForRouters(localIp: String): List<RouterDevice> = withContext(Dispatchers.IO) {
         val foundRouters = Collections.synchronizedList(mutableListOf<RouterDevice>())
         val subnetsToScan = LinkedHashSet<String>()
@@ -596,7 +707,6 @@ object RouterManagementCommands {
     suspend fun getRadioConfig(radioName: String, ifaceSection: String): RadioConfig = withContext(Dispatchers.IO) {
         val channel = executeRaw("uci get wireless.$radioName.channel").ifBlank { "auto" }
         val htmode = executeRaw("uci get wireless.$radioName.htmode").ifBlank { "HT20" }
-        // Lê o country code. Se não existir, retorna vazio (driver default)
         val country = executeRaw("uci get wireless.$radioName.country").trim().replace("'", "")
 
         val bandRaw = executeRaw("uci get wireless.$radioName.band")
@@ -789,9 +899,7 @@ object RouterManagementCommands {
         commands.add("uci set wireless.$r.channel='${config.channel}'")
         commands.add("uci set wireless.$r.htmode='${config.htmode}'")
 
-        // Configuração do Country Code
         if (config.countryCode.isEmpty()) {
-            // Se estiver vazio, remove a configuração para voltar ao driver default
             commands.add("uci del wireless.$r.country")
         } else {
             commands.add("uci set wireless.$r.country='${config.countryCode}'")
