@@ -46,7 +46,7 @@ object RouterManagementCommands {
         var channel: String = "auto",
         var htmode: String = "HT20",
         var wmm: Boolean = true,
-        var countryCode: String = "",
+        var countryCode: String = "", // Novo campo: vazio significa driver default
         val supportedHtModes: List<String> = emptyList(),
         val supportedChannels: List<String> = emptyList()
     )
@@ -67,8 +67,11 @@ object RouterManagementCommands {
     )
 
     data class ConnectedClient(val hostname: String, val ip: String, val mac: String)
+
+    // Estrutura para os países
     data class CountryOption(val code: String, val name: String)
 
+    // Lista extraída do HTML do LuCI fornecida (COMPLETA RESTAURADA)
     val countryList = listOf(
         CountryOption("", "Driver Default"),
         CountryOption("00", "00 - World"),
@@ -374,7 +377,7 @@ object RouterManagementCommands {
         }
     }
 
-    // --- Funcionalidades de Arquivo (SFTP) ---
+    // --- NOVAS FUNÇÕES DE FIRMWARE ---
 
     suspend fun uploadFile(inputStream: InputStream, remotePath: String, onProgress: (Int) -> Unit): Boolean = withContext(Dispatchers.IO) {
         val session = sshSession ?: return@withContext false
@@ -405,7 +408,7 @@ object RouterManagementCommands {
         return true
     }
 
-    // --- Funcionalidades de Configuração Inicial ---
+    // --- NOVAS FUNÇÕES DE CONFIGURAÇÃO INICIAL ---
 
     suspend fun checkInternetConnection(): Boolean = withContext(Dispatchers.IO) {
         // Ping Google DNS, count 1, timeout 2 sec
@@ -430,7 +433,6 @@ object RouterManagementCommands {
 
     suspend fun configureWanStatic(ip: String, mask: String, gateway: String, dns1: String, dns2: String) {
         // Cálculo simples de broadcast: Pega os 3 primeiros octetos do IP e adiciona 255
-        // Ex: 192.168.1.50 -> 192.168.1.255
         val broadcast = try {
             val parts = ip.split(".")
             if (parts.size == 4) "${parts[0]}.${parts[1]}.${parts[2]}.255" else "192.168.1.255"
@@ -456,7 +458,6 @@ object RouterManagementCommands {
         executeRaw(cmds.joinToString(" ; "))
     }
 
-    // Correção: Agora aceita o nome do rádio para ativar explicitamente
     suspend fun updateWifiCredentials(radioName: String, ssidSection: String, newSsid: String, newKey: String, encryption: String) {
         val cmds = mutableListOf<String>()
 
@@ -484,7 +485,7 @@ object RouterManagementCommands {
         executeRaw("uci commit wireless ; wifi reload")
     }
 
-    // --- Fim Funcionalidades Novas ---
+    // --- FUNÇÕES ORIGINAIS RESTAURADAS ---
 
     suspend fun scanForRouters(localIp: String): List<RouterDevice> = withContext(Dispatchers.IO) {
         val foundRouters = Collections.synchronizedList(mutableListOf<RouterDevice>())
@@ -704,9 +705,55 @@ object RouterManagementCommands {
         return listOf("auto") + channels.sortedBy { it.toIntOrNull() ?: 0 }
     }
 
+    // Nova função: Obtém o nome da interface virtual (phyX-apY) para um rádio específico
+    private suspend fun getVirtualInterfaceForRadio(radioName: String, ifaceSection: String): String {
+        // Primeiro tenta obter do ubus call network.wireless status (já temos essa lógica)
+        val ubusOutput = executeRaw("ubus call network.wireless status")
+        if (ubusOutput.isNotBlank() && ubusOutput.startsWith("{")) {
+            try {
+                val json = JSONObject(ubusOutput)
+                val radioKeys = json.keys()
+                while (radioKeys.hasNext()) {
+                    val rName = radioKeys.next()
+                    val interfaces = json.getJSONObject(rName).optJSONArray("interfaces")
+                    if (interfaces != null) {
+                        for (i in 0 until interfaces.length()) {
+                            val iface = interfaces.getJSONObject(i)
+                            val section = iface.optString("section")
+                            // Procura pela seção correspondente
+                            if (section == ifaceSection) {
+                                return iface.optString("ifname", "")
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {}
+        }
+
+        // Fallback: usa iwinfo para listar todas as interfaces e encontrar a correspondente
+        val iwinfoOutput = executeRaw("iwinfo")
+        if (iwinfoOutput.isNotBlank()) {
+            val lines = iwinfoOutput.lines()
+            for (line in lines) {
+                // Procura por linhas que contenham a seção no formato "phyX-apY"
+                if (line.contains("ESSID") && line.contains(ifaceSection)) {
+                    val parts = line.split("\\s+".toRegex())
+                    if (parts.isNotEmpty()) {
+                        return parts[0] // Retorna o nome da interface (phyX-apY)
+                    }
+                }
+            }
+        }
+
+        // Último fallback: usa um padrão baseado no nome do rádio
+        val radioNumber = radioName.removePrefix("radio").toIntOrNull() ?: 0
+        return "phy${radioNumber}-ap0"
+    }
+
     suspend fun getRadioConfig(radioName: String, ifaceSection: String): RadioConfig = withContext(Dispatchers.IO) {
         val channel = executeRaw("uci get wireless.$radioName.channel").ifBlank { "auto" }
         val htmode = executeRaw("uci get wireless.$radioName.htmode").ifBlank { "HT20" }
+        // Lê o country code. Se não existir, retorna vazio (driver default)
         val country = executeRaw("uci get wireless.$radioName.country").trim().replace("'", "")
 
         val bandRaw = executeRaw("uci get wireless.$radioName.band")
@@ -715,7 +762,17 @@ object RouterManagementCommands {
         val wmm = wmmVal != "0"
         val supportedChannels = getSupportedChannelsFromIwList(radioName)
 
-        val htListRaw = executeRaw("iwinfo $radioName htmodelist")
+        // Obtém a interface virtual correta para este rádio
+        val virtualInterface = getVirtualInterfaceForRadio(radioName, targetSection)
+
+        // Usa a interface virtual para obter a lista de modos HT disponíveis
+        val htListRaw = if (virtualInterface.isNotBlank()) {
+            executeRaw("iwinfo $virtualInterface htmodelist")
+        } else {
+            // Fallback para o método antigo se não encontrar a interface virtual
+            executeRaw("iwinfo $radioName htmodelist")
+        }
+
         val allModes = htListRaw.split(Regex("\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
         val highestCategory = when {
             allModes.any { it.startsWith("HE") } -> "HE"
@@ -899,7 +956,9 @@ object RouterManagementCommands {
         commands.add("uci set wireless.$r.channel='${config.channel}'")
         commands.add("uci set wireless.$r.htmode='${config.htmode}'")
 
+        // Configuração do Country Code
         if (config.countryCode.isEmpty()) {
+            // Se estiver vazio, remove a configuração para voltar ao driver default
             commands.add("uci del wireless.$r.country")
         } else {
             commands.add("uci set wireless.$r.country='${config.countryCode}'")
