@@ -97,4 +97,44 @@
     <string name="rebooting_wait">Aguarde o sistema voltar.</string>
     <string name="seconds_short">%ds</string>
 
+    <!-- Firmware Update -->
+    <string name="firmware_update_title">Atualização de Firmware</string>
+    <string name="select_firmware_file">Selecionar arquivo .bin</string>
+    <string name="keep_settings">Manter configurações</string>
+    <string name="keep_settings_desc">Preserva suas configurações atuais após a atualização.</string>
+    <string name="start_update">Iniciar Atualização</string>
+    <string name="uploading_firmware">Enviando firmware (%d%%)...</string>
+    <string name="flashing_firmware">Gravando firmware... Não desligue!</string>
+    <string name="update_error">Erro ao enviar ou atualizar.</string>
+
+    <!-- Quick Setup -->
+    <string name="quick_setup_title">Configuração Inicial</string>
+    <string name="setup_mode_title">Modo de Operação</string>
+    <string name="mode_router">Roteador</string>
+    <string name="mode_ap">Access Point</string>
+    <string name="mode_repeater">Repetidor</string>
+    <string name="internet_check_title">Verificando Conexão...</string>
+    <string name="internet_ok">Internet conectada! Pulando etapa.</string>
+    <string name="wan_type_title">Tipo de Conexão (WAN)</string>
+    <string name="wan_dhcp">DHCP (Automático)</string>
+    <string name="wan_pppoe">PPPoE</string>
+    <string name="wan_static">IP Estático</string>
+    <string name="pppoe_user">Usuário PPPoE</string>
+    <string name="pppoe_pass">Senha PPPoE</string>
+    <string name="static_ip">Endereço IP</string>
+    <string name="static_mask">Máscara de Rede</string>
+    <string name="static_gateway">Gateway</string>
+    <string name="static_dns1">DNS Primário</string>
+    <string name="static_dns2">DNS Secundário</string>
+    <string name="setup_wifi_title">Configuração Wi-Fi Inicial</string>
+    <string name="setup_wifi_desc">Defina o nome e senha para as redes principais.</string>
+    <string name="applying_settings">Aplicando configurações...</string>
+    <string name="verifying_internet">Verificando internet...</string>
+    <string name="setup_success">Configuração concluída com sucesso!</string>
+    <string name="setup_fail">Sem acesso à internet.</string>
+    <string name="btn_finish">Concluir</string>
+    <string name="btn_retry">Tentar Novamente</string>
+    <string name="btn_ignore">Ignorar</string>
+    <string name="btn_next">Próximo</string>
+
 </resources>
