@@ -8,7 +8,7 @@
     <string name="scanning_routers">Procurando roteadores MarinovWRT...</string>
     <string name="scanning_details">Isso pode levar algum tempo...</string>
     <string name="no_routers_found">Nenhum roteador MarinovWRT encontrado.</string>
-    <string name="ssh_active_check">Certifique-se que servidor SSH está ativo na porta 2007.</string>
+    <string name="ssh_active_check">Certifique-se que o roteador está ativo e conectado.</string>
     <string name="try_again">Tentar Novamente</string>
     <string name="found_devices">Dispositivos Encontrados:</string>
     <string name="connect_to">Conectar a %s</string>
