@@ -41,8 +41,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class RouterManagementActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -108,7 +110,10 @@ fun RouterManagementScreen(initialHostname: String, onBack: () -> Unit) {
         hostname = RouterManagementCommands.getRouterHostnameInternal()
         while (true) {
             delay(5000)
-            if (!isRebooting && !RouterManagementCommands.isSessionActive()) {
+            // CORREÇÃO: Não verificar conexão se estiver reiniciando OU no meio do setup inicial
+            val isSetupRunning = currentScreen == ManagementScreenState.INITIAL_SETUP
+
+            if (!isRebooting && !isSetupRunning && !RouterManagementCommands.isSessionActive()) {
                 Toast.makeText(context, connectionLostMessage, Toast.LENGTH_LONG).show()
                 onBack()
                 break
@@ -416,6 +421,9 @@ fun InitialSetupWizard(onFinished: () -> Unit) {
     var step by remember { mutableIntStateOf(0) } // 0: Mode, 1: WAN, 2: Wi-Fi, 3: Verifying
     val scope = rememberCoroutineScope()
 
+    // Estados de Loading para o botão de ação
+    var isProcessing by remember { mutableStateOf(false) }
+
     // States for Step 1 (Mode)
     var selectedMode by remember { mutableStateOf("router") } // router, ap, repeater
 
@@ -434,8 +442,8 @@ fun InitialSetupWizard(onFinished: () -> Unit) {
     // Map agora guarda: Section -> Triple(SSID, Key, Encryption)
     val wifiConfigs = remember { mutableStateMapOf<String, Triple<String, String, String>>() }
 
-    // States for Step 4 (Verify)
-    var verificationStatus by remember { mutableStateOf(0) } // 0: Waiting, 1: Checking, 2: Success, 3: Fail
+    // Para passar o nome do SSID para a tela de verificação
+    var finalSsidToConnect by remember { mutableStateOf("") }
 
     fun checkInternetAndProceed() {
         scope.launch {
@@ -494,8 +502,9 @@ fun InitialSetupWizard(onFinished: () -> Unit) {
             Button(
                 onClick = {
                     scope.launch {
-                        // Aplicar configurações WAN
+                        // Aplicar configurações WAN (apenas stage, sem commit/restart)
                         when (wanType) {
+                            "dhcp" -> RouterManagementCommands.configureWanDHCP()
                             "pppoe" -> RouterManagementCommands.configureWanPPPoE(pppoeUser, pppoePass)
                             "static" -> RouterManagementCommands.configureWanStatic(staticIp, staticMask, staticGateway, staticDns1, staticDns2)
                         }
@@ -581,6 +590,7 @@ fun InitialSetupWizard(onFinished: () -> Unit) {
 
             Button(
                 onClick = {
+                    isProcessing = true
                     scope.launch {
                         wifiInterfaces?.forEach { iface ->
                             if (iface.networks.isNotEmpty()) {
@@ -588,36 +598,108 @@ fun InitialSetupWizard(onFinished: () -> Unit) {
                                 val config = wifiConfigs[network.section]
                                 if (config != null) {
                                     val (ssid, key, encryption) = config
-                                    // Passa o nome do rádio (ex: radio0) e a seção da interface (ex: wireless.default_radio0)
+                                    // Guardar SSID para a tela de aviso
+                                    if (finalSsidToConnect.isEmpty()) finalSsidToConnect = ssid
+                                    // Stage wifi settings
                                     RouterManagementCommands.updateWifiCredentials(iface.radio, network.section, ssid, key, encryption)
                                 }
                             }
                         }
-                        RouterManagementCommands.applyAndReloadWifi()
+
+                        // Aplicar TODAS as mudanças (WAN e WiFi) agora, reiniciar network e recarregar wifi
+                        RouterManagementCommands.applyQuickSetupChanges()
+                        isProcessing = false
                         step = 3
                     }
                 },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(stringResource(R.string.btn_save_changes)) }
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isProcessing
+            ) {
+                if (isProcessing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text(stringResource(R.string.btn_save_changes))
+                }
+            }
         }
     } else if (step == 3) {
-        VerificationScreen(onRetry = { step = 0 }, onIgnore = onFinished, onSuccess = onFinished)
+        VerificationScreen(
+            ssidName = finalSsidToConnect,
+            onRetry = { step = 0 },
+            onIgnore = onFinished,
+            onSuccess = onFinished
+        )
     }
 }
 
 @Composable
-fun VerificationScreen(onRetry: () -> Unit, onIgnore: () -> Unit, onSuccess: () -> Unit) {
+fun VerificationScreen(ssidName: String, onRetry: () -> Unit, onIgnore: () -> Unit, onSuccess: () -> Unit) {
     var timeLeft by remember { mutableIntStateOf(30) }
-    var status by remember { mutableStateOf("waiting") } // waiting, checking, success, fail
+    var status by remember { mutableStateOf("waiting") } // waiting, prompt, checking, success, fail
+    var showConnectDialog by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
-        while (timeLeft > 0) {
-            delay(1000)
-            timeLeft--
+        // Corrotina para o timer visual
+        launch {
+            while (timeLeft > 0) {
+                delay(1000)
+                timeLeft--
+            }
+            // Ao terminar o tempo, muda o status para 'prompt' e exibe o diálogo
+            status = "prompt"
+            showConnectDialog = true
         }
-        status = "checking"
-        val hasNet = RouterManagementCommands.checkInternetConnection()
-        status = if (hasNet) "success" else "fail"
+
+        // Corrotina para monitoramento passivo (tentar manter SSH vivo se possível)
+        // IMPORTANTE: Isso APENAS tenta reconectar o SSH em background, NÃO muda o status
+        // e NÃO dispara verificação de internet.
+        launch {
+            val endTime = System.currentTimeMillis() + 30000
+            while (System.currentTimeMillis() < endTime) {
+                if (!RouterManagementCommands.isSessionActive()) {
+                    RouterManagementCommands.attemptReconnect()
+                }
+                delay(1000)
+            }
+        }
+    }
+
+    // Monitora mudança de status para iniciar verificação.
+    // Isso garante que o teste SÓ rode quando status == "checking",
+    // que só acontece ao clicar no botão do diálogo.
+    LaunchedEffect(status) {
+        if (status == "checking") {
+            // Última tentativa de garantir SSH antes do ping
+            if (!RouterManagementCommands.isSessionActive()) {
+                RouterManagementCommands.attemptReconnect()
+            }
+
+            val hasNet = RouterManagementCommands.checkInternetConnection()
+            status = if (hasNet) "success" else "fail"
+        }
+    }
+
+    if (showConnectDialog) {
+        AlertDialog(
+            onDismissRequest = { /* Não pode dispensar sem confirmar */ },
+            title = { Text("Conecte-se ao Wi-Fi") },
+            text = {
+                Text("As configurações foram aplicadas. Por favor, vá nas configurações do seu celular e conecte-se à rede Wi-Fi '${if(ssidName.isNotEmpty()) ssidName else "configurada"}' para continuar.\n\nClique em OK quando estiver conectado.")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showConnectDialog = false
+                    status = "checking" // Gatilho explícito para iniciar o teste
+                }) {
+                    Text("OK")
+                }
+            }
+        )
     }
 
     Column(
@@ -630,6 +712,11 @@ fun VerificationScreen(onRetry: () -> Unit, onIgnore: () -> Unit, onSuccess: () 
             Spacer(Modifier.height(24.dp))
             Text(stringResource(R.string.applying_settings), style = MaterialTheme.typography.titleLarge)
             Text("$timeLeft s", style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.primary)
+        } else if (status == "prompt") {
+            // Estado visual enquanto aguarda o usuário no diálogo
+            CircularProgressIndicator(modifier = Modifier.size(64.dp))
+            Spacer(Modifier.height(24.dp))
+            Text("Aguardando confirmação...", style = MaterialTheme.typography.titleLarge)
         } else if (status == "checking") {
             CircularProgressIndicator(modifier = Modifier.size(64.dp))
             Spacer(Modifier.height(24.dp))
@@ -642,7 +729,7 @@ fun VerificationScreen(onRetry: () -> Unit, onIgnore: () -> Unit, onSuccess: () 
             Button(onClick = onSuccess, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.btn_finish))
             }
-        } else {
+        } else if (status == "fail") {
             Icon(Icons.Default.Error, null, Modifier.size(80.dp), tint = MaterialTheme.colorScheme.error)
             Spacer(Modifier.height(16.dp))
             Text(stringResource(R.string.setup_fail), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
@@ -676,11 +763,6 @@ fun ModeSelectionCard(title: String, icon: ImageVector, selected: Boolean, onCli
         }
     }
 }
-
-// -----------------------------------------------------------------------------------------
-// FUNÇÕES DE EDIÇÃO SSID E RÁDIO (RESTAURADAS DO ANTIGO)
-// -----------------------------------------------------------------------------------------
-
 @Composable
 fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
     val scope = rememberCoroutineScope()

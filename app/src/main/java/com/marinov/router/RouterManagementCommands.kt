@@ -1,7 +1,6 @@
 package com.marinov.router
 
 import com.jcraft.jsch.ChannelExec
-import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
 import kotlinx.coroutines.Dispatchers
@@ -9,7 +8,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Collections
@@ -19,6 +20,11 @@ object RouterManagementCommands {
 
     private const val SSH_PORT = 2007
     private var sshSession: Session? = null
+
+    // Cache de credenciais para reconexão automática
+    private var lastIp: String = ""
+    private var lastUser: String = ""
+    private var lastPass: String = ""
 
     data class RouterDevice(val ip: String, val hostname: String)
 
@@ -327,6 +333,17 @@ object RouterManagementCommands {
         return sshSession?.isConnected == true
     }
 
+    // Tenta reconectar usando as últimas credenciais conhecidas
+    suspend fun attemptReconnect(): Boolean = withContext(Dispatchers.IO) {
+        if (isSessionActive()) return@withContext true
+        if (lastIp.isBlank() || lastUser.isBlank()) return@withContext false
+        try {
+            connectToRouter(lastIp, lastUser, lastPass)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     suspend fun connectToRouter(ip: String, user: String, pass: String): Boolean = withContext(Dispatchers.IO) {
         try {
             disconnect()
@@ -341,6 +358,12 @@ object RouterManagementCommands {
             session.timeout = 5000
             session.connect()
             sshSession = session
+
+            // Salva credenciais para reconexão em caso de reinício da rede
+            lastIp = ip
+            lastUser = user
+            lastPass = pass
+
             session.isConnected
         } catch (e: Exception) {
             e.printStackTrace()
@@ -377,46 +400,151 @@ object RouterManagementCommands {
         }
     }
 
-    // --- NOVAS FUNÇÕES DE FIRMWARE ---
+    // --- FUNÇÕES DE FIRMWARE (SCP + NOHUP) ---
 
-    suspend fun uploadFile(inputStream: InputStream, remotePath: String, onProgress: (Int) -> Unit): Boolean = withContext(Dispatchers.IO) {
+    // Função de upload usando protocolo SCP (necessário pois OpenWRT padrão não tem sftp-server)
+    suspend fun uploadFile(inputStream: java.io.InputStream, remotePath: String, onProgress: (Int) -> Unit): Boolean = withContext(Dispatchers.IO) {
         val session = sshSession ?: return@withContext false
         if (!session.isConnected) return@withContext false
 
-        var channel: ChannelSftp? = null
-        try {
-            channel = session.openChannel("sftp") as ChannelSftp
-            channel.connect(5000)
+        var channel: ChannelExec? = null
+        var os: java.io.OutputStream? = null
+        var `in`: java.io.InputStream? = null
 
-            // Usando modo overwrite
-            channel.put(inputStream, remotePath, ChannelSftp.OVERWRITE)
+        try {
+            // Lendo o arquivo para a memória para calcular o tamanho e enviar via SCP
+            val buffer = java.io.ByteArrayOutputStream()
+            val data = ByteArray(1024)
+            var nRead: Int
+            while (inputStream.read(data, 0, data.size).also { nRead = it } != -1) {
+                buffer.write(data, 0, nRead)
+            }
+            val fileContent = buffer.toByteArray()
+            val fileSize = fileContent.size.toLong()
+
+            // Comando SCP no modo receptor (-t = target)
+            val command = "scp -t $remotePath"
+            channel = session.openChannel("exec") as ChannelExec
+            channel.setCommand(command)
+
+            os = channel.outputStream
+            `in` = channel.inputStream
+
+            channel.connect()
+
+            if (checkAck(`in`) != 0) return@withContext false
+
+            // Protocolo SCP: Envia cabeçalho (C0644 tamanho nome)
+            val fileName = remotePath.substringAfterLast("/")
+            val header = "C0644 $fileSize $fileName\n"
+            os.write(header.toByteArray())
+            os.flush()
+
+            if (checkAck(`in`) != 0) return@withContext false
+
+            // Envia o conteúdo em pedaços (chunks) para atualizar o progresso
+            var totalSent = 0
+            val chunkSize = 4096
+            var offset = 0
+
+            while (offset < fileContent.size) {
+                val remaining = fileContent.size - offset
+                val bToWrite = if (remaining < chunkSize) remaining else chunkSize
+
+                os.write(fileContent, offset, bToWrite)
+                offset += bToWrite
+                totalSent += bToWrite
+
+                val percentage = ((totalSent.toFloat() / fileSize.toFloat()) * 100).toInt()
+                onProgress(percentage)
+            }
+
+            // Envia o sinal de término do SCP (byte 0)
+            val terminationBuf = ByteArray(1)
+            terminationBuf[0] = 0
+            os.write(terminationBuf, 0, 1)
+            os.flush()
+
+            if (checkAck(`in`) != 0) return@withContext false
+
+            os.close()
+            channel.disconnect()
+
             onProgress(100)
             true
         } catch (e: Exception) {
             e.printStackTrace()
             false
         } finally {
+            try { os?.close() } catch (e: Exception) {}
+            try { `in`?.close() } catch (e: Exception) {}
             channel?.disconnect()
         }
     }
 
-    suspend fun runSysupgrade(remotePath: String, keepSettings: Boolean): Boolean {
-        // -v verbose, -n do not save config
-        val args = if (keepSettings) "-v" else "-n -v"
-        // sysupgrade fecha a conexão SSH, então não esperamos um retorno limpo
-        executeRaw("sysupgrade $args $remotePath &")
-        return true
+    /**
+     * Auxiliar para o protocolo SCP verificar a resposta do roteador.
+     */
+    private fun checkAck(`in`: java.io.InputStream): Int {
+        val b = `in`.read()
+        if (b == 0) return 0
+        if (b == -1) return b
+        if (b == 1 || b == 2) {
+            val sb = StringBuffer()
+            var c: Int
+            do {
+                c = `in`.read()
+                sb.append(c.toChar())
+            } while (c != '\n'.code)
+        }
+        return b
     }
 
-    // --- NOVAS FUNÇÕES DE CONFIGURAÇÃO INICIAL ---
+    /**
+     * Executa o sysupgrade usando Subshell para rodar em background sem depender do nohup.
+     */
+    suspend fun runSysupgrade(remotePath: String, keepSettings: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val session = sshSession ?: return@withContext false
+        if (!session.isConnected) return@withContext false
+
+        try {
+            val channel = session.openChannel("exec") as ChannelExec
+            val args = if (keepSettings) "-v" else "-n -v"
+
+            // Comando validado manualmente no shell: subshell ( ) + background &
+            val command = "(sleep 5; /sbin/sysupgrade $args $remotePath) > /dev/null 2>&1 &"
+
+            channel.setCommand(command)
+            channel.connect(5000)
+
+            // Desconectamos logo em seguida para o app liberar a sessão antes do roteador cair
+            channel.disconnect()
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    // --- NOVAS FUNÇÕES DE CONFIGURAÇÃO INICIAL (CORRIGIDAS) ---
 
     suspend fun checkInternetConnection(): Boolean = withContext(Dispatchers.IO) {
-        // Ping Google DNS, count 1, timeout 2 sec
         val result = executeRaw("ping -c 1 -W 2 8.8.8.8")
         result.contains("bytes from") && !result.contains("100% packet loss")
     }
 
+    suspend fun configureWanDHCP() = withContext(Dispatchers.IO) {
+        val currentProto = executeRaw("uci get network.wan.proto")
+        if (currentProto.trim() == "dhcp") return@withContext
+
+        val cmds = listOf(
+            "uci set network.wan.proto='dhcp'"
+        )
+        executeRaw(cmds.joinToString(" ; "))
+    }
+
     suspend fun configureWanPPPoE(user: String, pass: String) {
+        // NÃO commita e nem reinicia aqui. Apenas define (stage).
         val cmds = listOf(
             "uci set network.wan.proto='pppoe'",
             "uci set network.wan.username='$user'",
@@ -424,27 +552,25 @@ object RouterManagementCommands {
             "uci set network.wan.ipv6='auto'",
             "uci set network.wan.norelease='1'",
             "uci del network.wan6",
-            "uci set network.globals.packet_steering='1'",
-            "uci commit network",
-            "/etc/init.d/network restart"
+            "uci set network.globals.packet_steering='1'"
         )
         executeRaw(cmds.joinToString(" ; "))
     }
 
     suspend fun configureWanStatic(ip: String, mask: String, gateway: String, dns1: String, dns2: String) {
-        // Cálculo simples de broadcast: Pega os 3 primeiros octetos do IP e adiciona 255
         val broadcast = try {
             val parts = ip.split(".")
             if (parts.size == 4) "${parts[0]}.${parts[1]}.${parts[2]}.255" else "192.168.1.255"
         } catch (e: Exception) { "192.168.1.255" }
 
+        // NÃO commita e nem reinicia aqui. Apenas define (stage).
         val cmds = mutableListOf(
             "uci set network.wan.proto='static'",
             "uci set network.wan.ipaddr='$ip'",
             "uci set network.wan.netmask='$mask'",
             "uci set network.wan.gateway='$gateway'",
             "uci set network.wan.broadcast='$broadcast'",
-            "uci del network.wan.dns", // Limpa anteriores
+            "uci del network.wan.dns",
             "uci add_list network.wan.dns='$dns1'"
         )
         if (dns2.isNotBlank()) {
@@ -452,22 +578,14 @@ object RouterManagementCommands {
         }
         cmds.add("uci del network.wan6")
         cmds.add("uci set network.globals.packet_steering='1'")
-        cmds.add("uci commit network")
-        cmds.add("/etc/init.d/network restart")
 
         executeRaw(cmds.joinToString(" ; "))
     }
 
     suspend fun updateWifiCredentials(radioName: String, ssidSection: String, newSsid: String, newKey: String, encryption: String) {
         val cmds = mutableListOf<String>()
-
-        // Habilitar o rádio físico
         cmds.add("uci set wireless.$radioName.disabled='0'")
-
-        // Habilitar a interface (SSID)
         cmds.add("uci set $ssidSection.disabled='0'")
-
-        // Configurar SSID e criptografia
         cmds.add("uci set $ssidSection.ssid='$newSsid'")
         cmds.add("uci set $ssidSection.encryption='$encryption'")
 
@@ -476,8 +594,6 @@ object RouterManagementCommands {
         } else {
             cmds.add("uci del $ssidSection.key")
         }
-
-        // Não commita ainda, o wizard faz commit no final
         executeRaw(cmds.joinToString(" ; "))
     }
 
@@ -485,7 +601,18 @@ object RouterManagementCommands {
         executeRaw("uci commit wireless ; wifi reload")
     }
 
-    // --- FUNÇÕES ORIGINAIS RESTAURADAS ---
+    // Função para aplicar TUDO de uma vez ao final do setup rápido
+    suspend fun applyQuickSetupChanges() = withContext(Dispatchers.IO) {
+        // Commita network, commita wireless, reinicia network (que já deve carregar wireless) e garante reload do wifi
+        // O uso do try/catch é porque o reinício pode derrubar a conexão SSH imediatamente antes do comando retornar
+        try {
+            executeRaw("uci commit network ; uci commit wireless ; /etc/init.d/network restart ; wifi reload")
+        } catch (e: Exception) {
+            // Ignora erro de socket fechado, pois é esperado que a rede caia
+        }
+    }
+
+    // --- FUNÇÕES DE LEITURA (RESTO DO ARQUIVO) ---
 
     suspend fun scanForRouters(localIp: String): List<RouterDevice> = withContext(Dispatchers.IO) {
         val foundRouters = Collections.synchronizedList(mutableListOf<RouterDevice>())
@@ -705,9 +832,7 @@ object RouterManagementCommands {
         return listOf("auto") + channels.sortedBy { it.toIntOrNull() ?: 0 }
     }
 
-    // Nova função: Obtém o nome da interface virtual (phyX-apY) para um rádio específico
     private suspend fun getVirtualInterfaceForRadio(radioName: String, ifaceSection: String): String {
-        // Primeiro tenta obter do ubus call network.wireless status (já temos essa lógica)
         val ubusOutput = executeRaw("ubus call network.wireless status")
         if (ubusOutput.isNotBlank() && ubusOutput.startsWith("{")) {
             try {
@@ -720,7 +845,6 @@ object RouterManagementCommands {
                         for (i in 0 until interfaces.length()) {
                             val iface = interfaces.getJSONObject(i)
                             val section = iface.optString("section")
-                            // Procura pela seção correspondente
                             if (section == ifaceSection) {
                                 return iface.optString("ifname", "")
                             }
@@ -730,22 +854,19 @@ object RouterManagementCommands {
             } catch (e: Exception) {}
         }
 
-        // Fallback: usa iwinfo para listar todas as interfaces e encontrar a correspondente
         val iwinfoOutput = executeRaw("iwinfo")
         if (iwinfoOutput.isNotBlank()) {
             val lines = iwinfoOutput.lines()
             for (line in lines) {
-                // Procura por linhas que contenham a seção no formato "phyX-apY"
                 if (line.contains("ESSID") && line.contains(ifaceSection)) {
                     val parts = line.split("\\s+".toRegex())
                     if (parts.isNotEmpty()) {
-                        return parts[0] // Retorna o nome da interface (phyX-apY)
+                        return parts[0]
                     }
                 }
             }
         }
 
-        // Último fallback: usa um padrão baseado no nome do rádio
         val radioNumber = radioName.removePrefix("radio").toIntOrNull() ?: 0
         return "phy${radioNumber}-ap0"
     }
@@ -793,6 +914,8 @@ object RouterManagementCommands {
             supportedChannels = supportedChannels
         )
     }
+
+
 
     suspend fun getSsidConfig(sectionFullName: String): SsidConfig = withContext(Dispatchers.IO) {
         val uciOutput = executeRaw("uci show $sectionFullName")
@@ -859,6 +982,7 @@ object RouterManagementCommands {
             ieee80211k = ieee80211k
         )
     }
+
 
     suspend fun saveSsidConfig(config: SsidConfig): Boolean = withContext(Dispatchers.IO) {
         val commands = mutableListOf<String>()
@@ -937,6 +1061,7 @@ object RouterManagementCommands {
         true
     }
 
+
     suspend fun deleteSsid(sectionName: String): Boolean = withContext(Dispatchers.IO) {
         val commands = mutableListOf<String>()
         commands.add("uci del $sectionName")
@@ -956,9 +1081,7 @@ object RouterManagementCommands {
         commands.add("uci set wireless.$r.channel='${config.channel}'")
         commands.add("uci set wireless.$r.htmode='${config.htmode}'")
 
-        // Configuração do Country Code
         if (config.countryCode.isEmpty()) {
-            // Se estiver vazio, remove a configuração para voltar ao driver default
             commands.add("uci del wireless.$r.country")
         } else {
             commands.add("uci set wireless.$r.country='${config.countryCode}'")
