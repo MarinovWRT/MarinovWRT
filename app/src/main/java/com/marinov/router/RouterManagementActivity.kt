@@ -421,8 +421,9 @@ fun InitialSetupWizard(onFinished: () -> Unit) {
     var step by remember { mutableIntStateOf(0) } // 0: Mode, 1: WAN, 2: Wi-Fi, 3: Verifying
     val scope = rememberCoroutineScope()
 
-    // Estados de Loading para o botão de ação
-    var isProcessing by remember { mutableStateOf(false) }
+    // Estados de Loading para os botões de ação
+    var isProcessingWAN by remember { mutableStateOf(false) }
+    var isProcessingWiFi by remember { mutableStateOf(false) }
 
     // States for Step 1 (Mode)
     var selectedMode by remember { mutableStateOf("router") } // router, ap, repeater
@@ -437,10 +438,32 @@ fun InitialSetupWizard(onFinished: () -> Unit) {
     var staticDns1 by remember { mutableStateOf("8.8.8.8") }
     var staticDns2 by remember { mutableStateOf("1.1.1.1") }
 
+    // Validação de campos WAN
+    val isWanValid = when (wanType) {
+        "dhcp" -> true
+        "pppoe" -> pppoeUser.isNotBlank() && pppoePass.isNotBlank()
+        "static" -> staticIp.isNotBlank() && staticMask.isNotBlank() && staticGateway.isNotBlank() && staticDns1.isNotBlank()
+        else -> false
+    }
+
     // States for Step 3 (WiFi)
     var wifiInterfaces by remember { mutableStateOf<List<RouterManagementCommands.WifiInterface>?>(null) }
     // Map agora guarda: Section -> Triple(SSID, Key, Encryption)
     val wifiConfigs = remember { mutableStateMapOf<String, Triple<String, String, String>>() }
+
+    // Estados de validação para campos WiFi
+    val ssidTouchedStates = remember { mutableStateMapOf<String, Boolean>() }
+    val keyTouchedStates = remember { mutableStateMapOf<String, Boolean>() }
+
+    // Validação de campos WiFi
+    val isWiFiValid by derivedStateOf {
+        wifiConfigs.all { (_, config) ->
+            val (ssid, key, encryption) = config
+            val isSsidValid = ssid.isNotBlank()
+            val isKeyValid = encryption == "none" || (key.length in 8..63)
+            isSsidValid && isKeyValid
+        }
+    }
 
     // Para passar o nome do SSID para a tela de verificação
     var finalSsidToConnect by remember { mutableStateOf("") }
@@ -489,18 +512,91 @@ fun InitialSetupWizard(onFinished: () -> Unit) {
             }
 
             if (wanType == "pppoe") {
-                OutlinedTextField(value = pppoeUser, onValueChange = { pppoeUser = it }, label = { Text(stringResource(R.string.pppoe_user)) }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = pppoePass, onValueChange = { pppoePass = it }, label = { Text(stringResource(R.string.pppoe_pass)) }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = pppoeUser,
+                    onValueChange = { pppoeUser = it },
+                    label = { Text(stringResource(R.string.pppoe_user)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    isError = pppoeUser.isBlank(),
+                    supportingText = {
+                        if (pppoeUser.isBlank()) {
+                            Text("Usuário não pode ficar em branco", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                )
+                OutlinedTextField(
+                    value = pppoePass,
+                    onValueChange = { pppoePass = it },
+                    label = { Text(stringResource(R.string.pppoe_pass)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    visualTransformation = PasswordVisualTransformation(),
+                    isError = pppoePass.isBlank(),
+                    supportingText = {
+                        if (pppoePass.isBlank()) {
+                            Text("Senha não pode ficar em branco", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                )
             } else if (wanType == "static") {
-                OutlinedTextField(value = staticIp, onValueChange = { staticIp = it }, label = { Text(stringResource(R.string.static_ip)) }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = staticMask, onValueChange = { staticMask = it }, label = { Text(stringResource(R.string.static_mask)) }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = staticGateway, onValueChange = { staticGateway = it }, label = { Text(stringResource(R.string.static_gateway)) }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = staticDns1, onValueChange = { staticDns1 = it }, label = { Text(stringResource(R.string.static_dns1)) }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = staticDns2, onValueChange = { staticDns2 = it }, label = { Text(stringResource(R.string.static_dns2)) }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = staticIp,
+                    onValueChange = { staticIp = it },
+                    label = { Text(stringResource(R.string.static_ip)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    isError = staticIp.isBlank(),
+                    supportingText = {
+                        if (staticIp.isBlank()) {
+                            Text("IP não pode ficar em branco", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                )
+                OutlinedTextField(
+                    value = staticMask,
+                    onValueChange = { staticMask = it },
+                    label = { Text(stringResource(R.string.static_mask)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    isError = staticMask.isBlank(),
+                    supportingText = {
+                        if (staticMask.isBlank()) {
+                            Text("Máscara não pode ficar em branco", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                )
+                OutlinedTextField(
+                    value = staticGateway,
+                    onValueChange = { staticGateway = it },
+                    label = { Text(stringResource(R.string.static_gateway)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    isError = staticGateway.isBlank(),
+                    supportingText = {
+                        if (staticGateway.isBlank()) {
+                            Text("Gateway não pode ficar em branco", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                )
+                OutlinedTextField(
+                    value = staticDns1,
+                    onValueChange = { staticDns1 = it },
+                    label = { Text(stringResource(R.string.static_dns1)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    isError = staticDns1.isBlank(),
+                    supportingText = {
+                        if (staticDns1.isBlank()) {
+                            Text("DNS 1 não pode ficar em branco", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                )
+                OutlinedTextField(
+                    value = staticDns2,
+                    onValueChange = { staticDns2 = it },
+                    label = { Text(stringResource(R.string.static_dns2)) },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             Button(
                 onClick = {
+                    isProcessingWAN = true
                     scope.launch {
                         // Aplicar configurações WAN (apenas stage, sem commit/restart)
                         when (wanType) {
@@ -516,11 +612,23 @@ fun InitialSetupWizard(onFinished: () -> Unit) {
                                 wifiConfigs[net.section] = Triple(net.ssid, "", "psk2")
                             }
                         }
+                        isProcessingWAN = false
                         step = 2
                     }
                 },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(stringResource(R.string.btn_next)) }
+                modifier = Modifier.fillMaxWidth(),
+                enabled = isWanValid && !isProcessingWAN
+            ) {
+                if (isProcessingWAN) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text(stringResource(R.string.btn_next))
+                }
+            }
         }
     } else if (step == 2) {
         Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -546,9 +654,18 @@ fun InitialSetupWizard(onFinished: () -> Unit) {
                             // SSID
                             OutlinedTextField(
                                 value = ssid,
-                                onValueChange = { wifiConfigs[network.section] = Triple(it, key, encryption) },
+                                onValueChange = {
+                                    wifiConfigs[network.section] = Triple(it, key, encryption)
+                                    ssidTouchedStates[network.section] = true
+                                },
                                 label = { Text("SSID") },
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth(),
+                                isError = (ssidTouchedStates[network.section] ?: false) && ssid.isBlank(),
+                                supportingText = {
+                                    if ((ssidTouchedStates[network.section] ?: false) && ssid.isBlank()) {
+                                        Text("SSID não pode ficar em branco", color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
                             )
                             Spacer(Modifier.height(8.dp))
 
@@ -578,9 +695,23 @@ fun InitialSetupWizard(onFinished: () -> Unit) {
                             if (encryption != "none") {
                                 OutlinedTextField(
                                     value = key,
-                                    onValueChange = { wifiConfigs[network.section] = Triple(ssid, it, encryption) },
+                                    onValueChange = {
+                                        wifiConfigs[network.section] = Triple(ssid, it, encryption)
+                                        keyTouchedStates[network.section] = true
+                                    },
                                     label = { Text("Senha (Min 8 chars)") },
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth(),
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    isError = (keyTouchedStates[network.section] ?: false) && (key.length < 8 || key.length > 63),
+                                    supportingText = {
+                                        if ((keyTouchedStates[network.section] ?: false)) {
+                                            if (key.length < 8) {
+                                                Text("Senha deve ter pelo menos 8 caracteres", color = MaterialTheme.colorScheme.error)
+                                            } else if (key.length > 63) {
+                                                Text("Senha deve ter no máximo 63 caracteres", color = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -590,7 +721,7 @@ fun InitialSetupWizard(onFinished: () -> Unit) {
 
             Button(
                 onClick = {
-                    isProcessing = true
+                    isProcessingWiFi = true
                     scope.launch {
                         wifiInterfaces?.forEach { iface ->
                             if (iface.networks.isNotEmpty()) {
@@ -608,14 +739,14 @@ fun InitialSetupWizard(onFinished: () -> Unit) {
 
                         // Aplicar TODAS as mudanças (WAN e WiFi) agora, reiniciar network e recarregar wifi
                         RouterManagementCommands.applyQuickSetupChanges()
-                        isProcessing = false
+                        isProcessingWiFi = false
                         step = 3
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !isProcessing
+                enabled = isWiFiValid && !isProcessingWiFi
             ) {
-                if (isProcessing) {
+                if (isProcessingWiFi) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(24.dp),
                         color = MaterialTheme.colorScheme.onPrimary,
@@ -771,6 +902,7 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
     var isSaving by remember { mutableStateOf(false) }
     var passwordVisible by remember { mutableStateOf(false) }
     var passwordTouched by remember { mutableStateOf(false) }
+    var ssidTouched by remember { mutableStateOf(false) }
 
     var showDeleteDialog by remember { mutableStateOf(false) }
 
@@ -788,6 +920,7 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
         val isNetworkOpen = config!!.encryption == "none"
         val passwordLength = config!!.key.length
         val isPasswordValid = isNetworkOpen || (passwordLength in 8..63)
+        val isSsidValid = config!!.ssid.isNotBlank()
         val mobilityDomainRegex = Regex("^[0-9A-Fa-f]{4}$")
         val isMobilityDomainValid = config!!.mobilityDomain.matches(mobilityDomainRegex)
 
@@ -806,12 +939,21 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
 
             OutlinedTextField(
                 value = config!!.ssid,
-                onValueChange = { config = config!!.copy(ssid = it) },
+                onValueChange = {
+                    config = config!!.copy(ssid = it)
+                    ssidTouched = true
+                },
                 label = { Text(stringResource(R.string.ssid_label)) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 enabled = !config!!.disabled,
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(12.dp),
+                isError = ssidTouched && config!!.ssid.isBlank(),
+                supportingText = {
+                    if (ssidTouched && config!!.ssid.isBlank()) {
+                        Text(text = "SSID não pode ficar em branco", color = MaterialTheme.colorScheme.error)
+                    }
+                }
             )
 
             if (!config!!.disabled) {
@@ -851,7 +993,11 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
                         },
                         supportingText = {
                             if (!isPasswordValid && passwordTouched) {
-                                Text(text = stringResource(R.string.password_error), color = MaterialTheme.colorScheme.error)
+                                if (config!!.key.length < 8) {
+                                    Text(text = "Senha deve ter pelo menos 8 caracteres", color = MaterialTheme.colorScheme.error)
+                                } else if (config!!.key.length > 63) {
+                                    Text(text = "Senha deve ter no máximo 63 caracteres", color = MaterialTheme.colorScheme.error)
+                                }
                             } else {
                                 Text(stringResource(R.string.char_count, config!!.key.length))
                             }
@@ -957,7 +1103,7 @@ fun SsidSettingsScreen(target: EditSsidTarget, onSaved: () -> Unit) {
                     }
                 },
                 modifier = Modifier.fillMaxWidth().height(56.dp),
-                enabled = !isSaving && (config!!.disabled || (isPasswordValid && (!config!!.ieee80211r || isMobilityDomainValid))),
+                enabled = !isSaving && isSsidValid && (config!!.disabled || (isPasswordValid && (!config!!.ieee80211r || isMobilityDomainValid))),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 if (isSaving) CircularProgressIndicator(modifier = Modifier.size(24.dp))
