@@ -15,7 +15,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Collections
 import java.util.Properties
-
+// preciso arrumar a tela do rádio, preciso adicionar verificação se o rádio tá ativo antes do usuário clicar nas configurações do rádio, vou arrumar na próxima atualização.
 object RouterManagementCommands {
 
     private const val SSH_PORT = 2007
