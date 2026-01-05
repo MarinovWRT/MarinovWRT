@@ -22,7 +22,8 @@
     <!-- RouterManagementActivity -->
     <string name="tab_status">Status</string>
     <string name="tab_wifi">Wi-Fi</string>
-    <string name="tab_clients">Clientes Conectados</string>
+    <string name="tab_dhcp">DHCP</string>
+    <string name="tab_port_forward">Port Forward</string>
     <string name="edit_ssid_title">Editar SSID: %s</string>
     <string name="radio_title">Configurações do rádio de %s</string>
     <string name="back_desc">Voltar</string>
@@ -32,6 +33,7 @@
     <string name="network_off">A rede está desligada</string>
     <string name="network_on">A rede está ativa e visível</string>
     <string name="ssid_label">Nome da Rede (SSID)</string>
+    <string name="network_interface_label">Interface de Rede</string>
     <string name="security_label">Criptografia / Segurança</string>
     <string name="wifi_password">Senha Wi-Fi</string>
     <string name="hide_password">Ocultar senha</string>
@@ -68,8 +70,8 @@
     <string name="wifi_isolated">Isolada</string>
     <string name="wifi_secure">Segura</string>
     <string name="wifi_open">Aberta</string>
-    <string name="loading_clients">Buscando clientes DHCP...</string>
-    <string name="no_clients">Nenhum dispositivo conectado.</string>
+    <string name="loading_dhcp">Carregando DHCP e Leases...</string>
+    <string name="no_clients">Nenhum cliente ativo.</string>
     <string name="connection_lost">Conexão SSH perdida!</string>
 
     <!-- Novos Strings para Delete e Fast Roaming -->
@@ -136,5 +138,36 @@
     <string name="btn_retry">Tentar Novamente</string>
     <string name="btn_ignore">Ignorar</string>
     <string name="btn_next">Próximo</string>
+
+    <!-- DHCP & Static Leases -->
+    <string name="dhcp_title">DHCP &amp; Clientes</string>
+    <string name="dhcp_active_clients">Clientes Conectados</string>
+    <string name="dhcp_static_leases">IPs Estáticos (Fixos)</string>
+    <string name="btn_add_static">Adicionar IP Estático</string>
+    <string name="mac_address_label">Endereço MAC</string>
+    <string name="ip_address_label">Endereço IP</string>
+    <string name="mac_invalid_error">MAC inválido (ex: AA:BB:CC:DD:EE:FF)</string>
+    <string name="ip_invalid_error">IP inválido.</string>
+    <string name="adding_lease">Adicionando reserva...</string>
+    <string name="lease_added_success">Reserva de IP adicionada!</string>
+
+    <!-- Port Forwarding -->
+    <string name="port_forwarding_title">Encaminhamento de Porta</string>
+    <string name="pf_list_title">Regras Ativas</string>
+    <string name="btn_add_rule">Nova Regra</string>
+    <string name="pf_rule_name">Nome da Regra</string>
+    <string name="pf_src_port">Porta Externa (WAN)</string>
+    <string name="pf_dest_ip">IP Destino (LAN)</string>
+    <string name="pf_dest_port">Porta Interna (Opcional)</string>
+    <string name="adding_rule">Adicionando regra...</string>
+    <string name="rule_added_success">Regra de firewall adicionada!</string>
+    <string name="rule_delete_title">Deletar Regra?</string>
+    <string name="rule_delete_msg">Deseja remover a regra de encaminhamento?</string>
+
+    <!-- Radio Activation -->
+    <string name="radio_disabled_title">Rádio Desativado</string>
+    <string name="radio_disabled_msg">Este rádio encontra-se desligado nas configurações do sistema. Deseja ativá-lo agora para editar?</string>
+    <string name="btn_enable_radio">Ativar Rádio</string>
+    <string name="activating_radio">Ativando rádio...</string>
 
 </resources>
