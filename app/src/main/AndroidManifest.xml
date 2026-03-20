@@ -36,6 +36,16 @@
             android:exported="false"
             android:theme="@style/Theme.MarinovWRT" />
 
+        <activity android:name=".WifiActivity" />
+
+        <activity android:name=".DhcpActivity" />
+
+        <activity android:name=".PortForwardingActivity" />
+
+        <activity android:name=".FirmwareUpdateActivity" />
+
+        <activity android:name=".InitialSetupActivity" />
+
     </application>
 
 </manifest>
