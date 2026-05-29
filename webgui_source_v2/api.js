@@ -60,5 +60,27 @@ const API = (() => {
 
     /* Sistema */
     reboot:          ()           => post({ action: 'reboot', token: token() }),
+
+    /* Firmware — upload com progresso */
+    firmwareUpload: (file, keepSettings, onProgress) => new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${BASE}?action=firmware_upload&token=${encodeURIComponent(token())}&keep_settings=${keepSettings ? 'true' : 'false'}`);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
+      };
+      xhr.onload = () => {
+        try {
+          const res = JSON.parse(xhr.responseText);
+          if (res.ok) resolve(res);
+          else reject(new Error(res.error));
+        } catch { reject(new Error('Resposta inválida')); }
+      };
+      xhr.onerror = () => reject(new Error('Erro de rede'));
+      xhr.send(file);
+    }),
+
+    /* Firmware — iniciar flash */
+    firmwareFlash: (keepSettings) => post({ action: 'firmware_flash', token: token(), keep_settings: keepSettings ? 'true' : 'false' }),
   };
 })();
