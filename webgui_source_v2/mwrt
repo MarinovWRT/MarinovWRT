@@ -4,7 +4,6 @@
 
 SESSION_DIR="/tmp/mwrt_sessions"
 mkdir -p "$SESSION_DIR"
-mkdir -p /www/cgi-bin
 
 # ---- HELPERS ----
 
@@ -85,33 +84,32 @@ check_password() {
     return 1
 }
 
-# ---- PARSE DA REQUISIÇÃO ----
+# ---- PARSE DA REQUISIÇÃO (CORRIGIDO) ----
 
 METHOD="${REQUEST_METHOD:-GET}"
 QS="${QUERY_STRING:-}"
 POST_DATA=""
 
-if [ "$METHOD" = "POST" ]; then
+# Tenta pegar action e token da query string (usado em upload e GETs)
+ACTION=$(get_param "action" "$QS")
+TOKEN=$(get_param "token" "$QS")
+
+# Se for POST e a ação NÃO for firmware_upload (que tem corpo binário), lemos o corpo urlencoded
+if [ "$METHOD" = "POST" ] && [ "$ACTION" != "firmware_upload" ]; then
     if [ -n "$CONTENT_LENGTH" ] && [ "$CONTENT_LENGTH" -gt 0 ] 2>/dev/null; then
         POST_DATA=$(dd bs="$CONTENT_LENGTH" count=1 2>/dev/null)
     else
         POST_DATA=$(cat)
     fi
+    # Fallback: se ação/token não estavam na URL, pegamos do corpo
+    [ -z "$ACTION" ] && ACTION=$(get_param "action" "$POST_DATA")
+    [ -z "$TOKEN" ] && TOKEN=$(get_param "token" "$POST_DATA")
 fi
-
-ACTION=$(get_param "action" "$QS")
-[ -z "$ACTION" ] && ACTION=$(get_param "action" "$POST_DATA")
-
-TOKEN=$(get_param "token" "$QS")
-[ -z "$TOKEN" ] && TOKEN=$(get_param "token" "$POST_DATA")
 
 # ---- DISPATCH ----
 
 case "$ACTION" in
 
-# ==============================================================
-# AUTH: LOGIN
-# ==============================================================
 login)
     USER=$(get_param "user" "$POST_DATA")
     PASS=$(get_param "pass" "$POST_DATA")
@@ -125,17 +123,11 @@ login)
     fi
     ;;
 
-# ==============================================================
-# AUTH: LOGOUT
-# ==============================================================
 logout)
     check_token "$TOKEN" && rm -f "$SESSION_DIR/$TOKEN"
     ok_json ""
     ;;
 
-# ==============================================================
-# STATUS DO SISTEMA
-# ==============================================================
 status)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     HNAME=$(cat /proc/sys/kernel/hostname 2>/dev/null | tr -d '\n')
@@ -155,9 +147,6 @@ status)
         "$MEMUSED" "$MEMTOTAL_MB"
     ;;
 
-# ==============================================================
-# WI-FI: LISTAR RÁDIOS E SSIDs
-# ==============================================================
 wifi_list)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     WIRELESS=$(uci show wireless 2>/dev/null)
@@ -190,7 +179,6 @@ wifi_list)
             HIDDEN=$(uci get  "wireless.$IFACE.hidden"  2>/dev/null || echo "0")
             ISOLATE=$(uci get "wireless.$IFACE.isolate" 2>/dev/null || echo "0")
             IDIS=$(uci get    "wireless.$IFACE.disabled"2>/dev/null || echo "0")
-            # up = radio enabled AND interface enabled
             if [ "$DIS" != "1" ] && [ "$IDIS" != "1" ]; then UP="true"; else UP="false"; fi
             printf '{"section":"wireless.%s","ssid":"%s","encryption":"%s","hidden":%s,"isolate":%s,"disabled":%s,"up":%s}' \
                 "$(json_esc "$IFACE")" "$(json_esc "$SSID")" "$(json_esc "$ENC")" \
@@ -201,16 +189,12 @@ wifi_list)
     printf ']}\n'
     ;;
 
-# ==============================================================
-# WI-FI: LER CONFIG COMPLETA DE UM SSID (inclui senha atual)
-# ==============================================================
 wifi_get_ssid)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     SECTION=$(get_param "section" "$QS")
+    [ -z "$SECTION" ] && SECTION=$(get_param "section" "$POST_DATA")
     [ -z "$SECTION" ] && { err_json "section ausente"; exit 0; }
-    # section = "wireless.wifinet0" → strip prefix
     IFACE=$(printf '%s' "$SECTION" | sed 's/^wireless\.//')
-
     SSID=$(uci get "wireless.$IFACE.ssid"             2>/dev/null || echo "")
     ENC=$(uci get  "wireless.$IFACE.encryption"       2>/dev/null || echo "none")
     KEY=$(uci get  "wireless.$IFACE.key"              2>/dev/null || echo "")
@@ -224,12 +208,9 @@ wifi_get_ssid)
     MOBDOM=$(uci get   "wireless.$IFACE.mobility_domain" 2>/dev/null || echo "")
     FTOVDS=$(uci get   "wireless.$IFACE.ft_over_ds"   2>/dev/null || echo "0")
     R80211K=$(uci get  "wireless.$IFACE.ieee80211k"   2>/dev/null || echo "0")
-
-    # Se o rádio pai também estiver desabilitado, interface efetivamente desabilitada
     RADIO_DIS="0"
     [ -n "$DEVICE" ] && RADIO_DIS=$(uci get "wireless.$DEVICE.disabled" 2>/dev/null || echo "0")
     if [ "$IDIS" = "1" ] || [ "$RADIO_DIS" = "1" ]; then EFF_DIS="true"; else EFF_DIS="false"; fi
-
     json_header
     printf '{"ok":true,"ssid":"%s","encryption":"%s","key":"%s","hidden":%s,"isolate":%s,"disabled":%s,"network":"%s","device":"%s","ieee80211r":%s,"nasid":"%s","mobility_domain":"%s","ft_over_ds":%s,"ieee80211k":%s}\n' \
         "$(json_esc "$SSID")" "$(json_esc "$ENC")" "$(json_esc "$KEY")" \
@@ -239,9 +220,6 @@ wifi_get_ssid)
         "$(bool_val "$FTOVDS")" "$(bool_val "$R80211K")"
     ;;
 
-# ==============================================================
-# WI-FI: INTERFACES UCI DISPONÍVEIS (para selector de rede)
-# ==============================================================
 wifi_get_networks)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     NETS=$(uci show network 2>/dev/null | grep "=interface" | \
@@ -255,18 +233,13 @@ wifi_get_networks)
         FIRST=0
         printf '"%s"' "$(json_esc "$NET")"
     done
-    # fallback
     [ "$FIRST" = "1" ] && printf '"lan","wan"'
     printf ']}\n'
     ;;
 
-# ==============================================================
-# WI-FI: SALVAR CONFIG DE SSID (fidelidade total ao app Android)
-# ==============================================================
 wifi_save_ssid)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
-
-    SECTION=$(get_param  "section"          "$POST_DATA")   # wireless.wifinet0
+    SECTION=$(get_param  "section"          "$POST_DATA")
     SSID=$(get_param     "ssid"             "$POST_DATA")
     ENC=$(get_param      "encryption"       "$POST_DATA")
     KEY=$(get_param      "key"              "$POST_DATA")
@@ -274,35 +247,27 @@ wifi_save_ssid)
     ISOLATE=$(get_param  "isolate"          "$POST_DATA")
     DISABLED=$(get_param "disabled"         "$POST_DATA")
     NETWORK=$(get_param  "network"          "$POST_DATA")
-    DEVICE=$(get_param   "device"           "$POST_DATA")   # radio pai (para enable junto)
+    DEVICE=$(get_param   "device"           "$POST_DATA")
     R80211R=$(get_param  "ieee80211r"       "$POST_DATA")
     NASID=$(get_param    "nasid"            "$POST_DATA")
     MOBDOM=$(get_param   "mobility_domain"  "$POST_DATA")
     FTOVDS=$(get_param   "ft_over_ds"       "$POST_DATA")
     R80211K=$(get_param  "ieee80211k"       "$POST_DATA")
-
     [ -z "$SECTION" ] && { err_json "section ausente"; exit 0; }
-
     {
         uci set "${SECTION}.ssid=$SSID"
         uci set "${SECTION}.network=${NETWORK:-lan}"
-
-        # Se habilitando a interface, habilita o rádio pai também (igual ao app Android)
         if [ "$DISABLED" != "1" ] && [ -n "$DEVICE" ]; then
             uci set "wireless.$DEVICE.disabled=0"
         fi
-
         uci set "${SECTION}.disabled=$([ "$DISABLED" = "1" ] && echo 1 || echo 0)"
         uci set "${SECTION}.encryption=$ENC"
-
         if [ "$ENC" = "none" ]; then
             uci -q delete "${SECTION}.key" 2>/dev/null || true
         else
             uci set "${SECTION}.key=$KEY"
         fi
-
         if [ "$R80211R" = "1" ]; then
-            # 802.11r Fast Roaming — segue exatamente saveSsidConfig() do Android
             uci -q delete "${SECTION}.hidden"  2>/dev/null || true
             uci -q delete "${SECTION}.wmm"     2>/dev/null || true
             uci -q delete "${SECTION}.isolate" 2>/dev/null || true
@@ -311,7 +276,6 @@ wifi_save_ssid)
             uci set "${SECTION}.nasid=$NASID"
             uci set "${SECTION}.mobility_domain=$MOBDOM"
             uci set "${SECTION}.ft_over_ds=$([ "$FTOVDS" = "1" ] && echo 1 || echo 0)"
-
             if [ "$R80211K" = "1" ]; then
                 uci set "${SECTION}.ieee80211k=1"
                 uci set "${SECTION}.wnm_sleep_mode=1"
@@ -349,17 +313,12 @@ wifi_save_ssid)
             uci set "${SECTION}.rrm_neighbor_report=0"
             uci set "${SECTION}.rrm_beacon_report=0"
         fi
-
         uci commit wireless
         wifi reload &
     } 2>/dev/null
-
     ok_json ""
     ;;
 
-# ==============================================================
-# WI-FI: DELETAR SSID
-# ==============================================================
 wifi_del_ssid)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     SECTION=$(get_param "section" "$POST_DATA")
@@ -372,9 +331,6 @@ wifi_del_ssid)
     ok_json ""
     ;;
 
-# ==============================================================
-# WI-FI: ATIVAR/DESATIVAR RÁDIO
-# ==============================================================
 wifi_toggle_radio)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     RADIO=$(get_param "radio"    "$POST_DATA")
@@ -388,15 +344,13 @@ wifi_toggle_radio)
     ok_json ""
     ;;
 
-# ==============================================================
-# RÁDIO: LER CONFIGURAÇÃO (canal, htmode, país, wmm)
-# ==============================================================
 radio_get_config)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     RADIO=$(get_param "radio"  "$QS")
-    IFACE=$(get_param "iface"  "$QS")   # primeira interface, para wmm
+    [ -z "$RADIO" ] && RADIO=$(get_param "radio" "$POST_DATA")
+    IFACE=$(get_param "iface"  "$QS")
+    [ -z "$IFACE" ] && IFACE=$(get_param "iface" "$POST_DATA")
     [ -z "$RADIO" ] && { err_json "radio ausente"; exit 0; }
-
     CHANNEL=$(uci get "wireless.$RADIO.channel" 2>/dev/null || echo "auto")
     HTMODE=$(uci get  "wireless.$RADIO.htmode"  2>/dev/null || echo "HT20")
     COUNTRY=$(uci get "wireless.$RADIO.country" 2>/dev/null || echo "")
@@ -405,15 +359,11 @@ radio_get_config)
         HWM=$(uci get "wireless.$RADIO.hwmode" 2>/dev/null || echo "")
         case "$HWM" in *a*) BAND="5g" ;; *) BAND="2g" ;; esac
     }
-
-    # WMM lido na primeira interface do rádio
     WMM_VAL="1"
     if [ -n "$IFACE" ] && [ "$IFACE" != "N/A" ]; then
         WMM_RAW=$(uci get "wireless.$IFACE.wmm" 2>/dev/null || echo "1")
         [ "$WMM_RAW" = "0" ] && WMM_VAL="0" || WMM_VAL="1"
     fi
-
-    # Canais suportados via iw list (igual ao Kotlin getSupportedChannelsFromIwList)
     RADIO_NUM=$(printf '%s' "$RADIO" | tr -dc '0-9')
     CHANNELS_JSON='"auto"'
     IW_OUT=$(iw list 2>/dev/null)
@@ -429,7 +379,6 @@ radio_get_config)
                 *"Frequencies:"*) IN_FREQ=1; continue ;;
             esac
             if [ "$IN_FREQ" = "1" ]; then
-                # linha: "* 2412 MHz [1] (20.0 dBm)"
                 CH=$(printf '%s' "$LINE" | grep -oE '\[([0-9]+)\]' | tr -d '[]')
                 if [ -n "$CH" ]; then
                     printf '%s' "$LINE" | grep -qi "disabled" && continue
@@ -440,25 +389,20 @@ radio_get_config)
 $IW_OUT
 EOF
     fi
-    # Fallback se iw list não retornou canais
     if [ "$CHANNELS_JSON" = '"auto"' ]; then
         case "$BAND" in
             5g) CHANNELS_JSON='"auto","36","40","44","48","52","56","60","64","100","104","108","112","116","120","124","128","132","136","140","144","149","153","157","161","165"' ;;
             *)  CHANNELS_JSON='"auto","1","2","3","4","5","6","7","8","9","10","11","12","13"' ;;
         esac
     fi
-
-    # HT modes via iwinfo (tenta) ou lista estática baseada na banda
     HTMODES_JSON=""
     PHYIFACE=""
     [ -n "$IFACE" ] && [ "$IFACE" != "N/A" ] && {
-        # Tenta achar a interface virtual (phy0-ap0, etc.)
         PHYIFACE=$(ubus call network.wireless status 2>/dev/null | \
             grep -A3 "\"section\": \"$IFACE\"" | grep '"ifname"' | \
             sed 's/.*"ifname": "\([^"]*\)".*/\1/' | head -1)
     }
     [ -z "$PHYIFACE" ] && PHYIFACE="phy${RADIO_NUM}-ap0"
-
     IWINFO_HTMODES=$(iwinfo "$PHYIFACE" htmodelist 2>/dev/null | tr ' ' '\n' | \
         grep -v '^$' | sed 's/^/"/;s/$/"/' | tr '\n' ',')
     if [ -n "$IWINFO_HTMODES" ]; then
@@ -471,7 +415,6 @@ EOF
             *)     HTMODES_JSON='"HT20","HT40+","HT40-"' ;;
         esac
     fi
-
     json_header
     printf '{"ok":true,"radio":"%s","band":"%s","channel":"%s","htmode":"%s","country":"%s","wmm":%s,"iface":"%s","supported_channels":[%s],"supported_htmodes":[%s]}\n' \
         "$(json_esc "$RADIO")" "$(json_esc "$BAND")" "$(json_esc "$CHANNEL")" \
@@ -479,9 +422,6 @@ EOF
         "$(json_esc "$IFACE")" "$CHANNELS_JSON" "$HTMODES_JSON"
     ;;
 
-# ==============================================================
-# RÁDIO: SALVAR CONFIGURAÇÃO
-# ==============================================================
 radio_save)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     RADIO=$(get_param   "radio"   "$POST_DATA")
@@ -508,9 +448,6 @@ radio_save)
     ok_json ""
     ;;
 
-# ==============================================================
-# DHCP: CLIENTES ATIVOS + LEASES ESTÁTICOS
-# ==============================================================
 dhcp_list)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     json_header
@@ -544,9 +481,6 @@ dhcp_list)
     printf ']}\n'
     ;;
 
-# ==============================================================
-# DHCP: ADICIONAR LEASE ESTÁTICO
-# ==============================================================
 dhcp_add_static)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     MAC=$(get_param  "mac"  "$POST_DATA")
@@ -565,9 +499,6 @@ dhcp_add_static)
     ok_json ""
     ;;
 
-# ==============================================================
-# DHCP: DELETAR LEASE ESTÁTICO
-# ==============================================================
 dhcp_del_static)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     SECTION=$(get_param "section" "$POST_DATA")
@@ -580,9 +511,6 @@ dhcp_del_static)
     ok_json ""
     ;;
 
-# ==============================================================
-# FIREWALL: LISTAR PORT FORWARDING
-# ==============================================================
 fw_list)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     RAW=$(uci show firewall 2>/dev/null | grep "@redirect\[")
@@ -607,9 +535,6 @@ fw_list)
     printf ']}\n'
     ;;
 
-# ==============================================================
-# FIREWALL: ADICIONAR REGRA
-# ==============================================================
 fw_add)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     NAME=$(get_param   "name"      "$POST_DATA")
@@ -635,9 +560,6 @@ fw_add)
     ok_json ""
     ;;
 
-# ==============================================================
-# FIREWALL: DELETAR REGRA
-# ==============================================================
 fw_del)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     SECTION=$(get_param "section" "$POST_DATA")
@@ -650,13 +572,54 @@ fw_del)
     ok_json ""
     ;;
 
-# ==============================================================
-# SISTEMA: REBOOT
-# ==============================================================
 reboot)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     ok_json ""
     (sleep 2; /sbin/reboot) &
+    ;;
+
+firmware_upload)
+    check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
+    KEEP=$(get_param "keep_settings" "$QS")
+    [ -z "$KEEP" ] && KEEP=$(get_param "keep_settings" "$POST_DATA")
+    cat > /tmp/firmware.bin
+    echo "$KEEP" > /tmp/firmware_keep
+    echo "UPLOAD OK: $(date) size=$(stat -c%s /tmp/firmware.bin 2>/dev/null) keep=$KEEP" >> /tmp/mwrt_flash.log
+    ok_json ""
+    ;;
+
+firmware_flash)
+    check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
+    KEEP=$(get_param "keep_settings" "$QS")
+    [ -z "$KEEP" ] && KEEP=$(get_param "keep_settings" "$POST_DATA")
+    [ -z "$KEEP" ] && KEEP=$(cat /tmp/firmware_keep 2>/dev/null || echo "false")
+
+    LOG="/tmp/mwrt_flash.log"
+    echo "FLASH START $(date) keep=$KEEP" >> $LOG
+    echo "CGI user: $(id)" >> $LOG
+
+    if [ ! -s /tmp/firmware.bin ]; then
+        echo "FLASH ERROR: firmware.bin vazio ou inexistente" >> $LOG
+        err_json "Arquivo de firmware vazio ou não encontrado"
+        exit 0
+    fi
+    SIZE=$(stat -c%s /tmp/firmware.bin)
+    echo "FLASH firmware size=$SIZE" >> $LOG
+
+    if tar tzf /tmp/firmware.bin >/dev/null 2>&1; then
+        echo "FLASH tar test OK" >> $LOG
+    else
+        echo "FLASH tar test FAILED (não é um tar.gz? Continuando...)" >> $LOG
+    fi
+
+    if [ "$KEEP" = "true" ]; then
+        ( sleep 1; /sbin/sysupgrade -v /tmp/firmware.bin >> $LOG 2>&1 ) &
+    else
+        ( sleep 1; /sbin/sysupgrade -n -v /tmp/firmware.bin >> $LOG 2>&1 ) &
+    fi
+    echo "FLASH sysupgrade disparado em background" >> $LOG
+
+    ok_json ""
     ;;
 
 *)
