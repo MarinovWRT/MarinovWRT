@@ -1,7 +1,3 @@
-/* ═══════════════════════════════════════════════════
-   tab-dhcp.js — aba DHCP
-═══════════════════════════════════════════════════ */
-
 'use strict';
 
 const TabDhcp = (() => {
@@ -78,14 +74,26 @@ const TabDhcp = (() => {
           body: `<p>Remover o lease estático <b>${h(section)}</b>?</p>`,
           confirmLabel: 'Excluir', confirmClass: 'btn-danger',
           onConfirm: async () => {
+            const okBtn = document.getElementById('modal-ok');
+            const originalText = okBtn.textContent;
+            okBtn.disabled = true;
+            okBtn.textContent = 'Excluindo…';
+            okBtn.classList.add('loading');  // ← adiciona classe para estilo mais claro
             try {
-              await API.dhcpDelStatic({ section });
+              const res = await API.dhcpDelStatic({ section });
+              if (!res.ok) throw new Error(res.error);
               Toast.show('Lease removido com sucesso', 'ok');
               load();
               return true;
-            } catch {
-              Toast.show('Erro ao remover lease', 'err');
+            } catch (e) {
+              Toast.show('Erro ao remover lease: ' + e.message, 'err');
               return false;
+            } finally {
+              if (document.getElementById('modal-overlay').hidden === false) {
+                okBtn.disabled = false;
+                okBtn.textContent = originalText;
+                okBtn.classList.remove('loading');  // ← remove classe
+              }
             }
           },
         });
@@ -136,29 +144,52 @@ const TabDhcp = (() => {
         }
       },
       onConfirm: async () => {
-        const mac  = document.getElementById('m-smac').value.trim().toUpperCase();
-        const ip   = document.getElementById('m-sip').value.trim();
-        const name = document.getElementById('m-sname').value.trim();
-        const errEl= document.getElementById('m-form-err');
+        const okBtn = document.getElementById('modal-ok');
+        const macInput = document.getElementById('m-smac');
+        const ipInput = document.getElementById('m-sip');
+        const nameInput = document.getElementById('m-sname');
+        const errEl = document.getElementById('m-form-err');
+
+        okBtn.disabled = true;
+        const originalText = okBtn.textContent;
+        okBtn.textContent = 'Salvando…';
+
+        let mac = macInput.value.trim().toUpperCase().replace(/-/g, ':');
+        const ip = ipInput.value.trim();
+        const name = nameInput.value.trim();
         errEl.hidden = true;
 
-        const macRe = /^([0-9A-Fa-f]{2}[:\-]){5}([0-9A-Fa-f]{2})$/;
+        const macRe = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
         if (!macRe.test(mac)) {
           errEl.textContent = 'MAC inválido — formato: AA:BB:CC:DD:EE:FF';
-          errEl.hidden = false; return false;
+          errEl.hidden = false;
+          okBtn.disabled = false;
+          okBtn.textContent = originalText;
+          return false;
         }
         if (!ip) {
           errEl.textContent = 'IP é obrigatório.';
-          errEl.hidden = false; return false;
+          errEl.hidden = false;
+          okBtn.disabled = false;
+          okBtn.textContent = originalText;
+          return false;
         }
+
         try {
-          await API.dhcpAddStatic({ mac, ip, name });
+          const res = await API.dhcpAddStatic({ mac, ip, name });
+          if (!res.ok) throw new Error(res.error || 'Erro desconhecido');
           Toast.show('IP estático adicionado!', 'ok');
           load();
           return true;
-        } catch {
-          Toast.show('Erro ao adicionar lease', 'err');
+        } catch (e) {
+          errEl.textContent = e.message;
+          errEl.hidden = false;
           return false;
+        } finally {
+          if (document.getElementById('modal-overlay').hidden === false) {
+            okBtn.disabled = false;
+            okBtn.textContent = originalText;
+          }
         }
       },
     });

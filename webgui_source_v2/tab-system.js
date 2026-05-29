@@ -1,7 +1,3 @@
-/* ═══════════════════════════════════════════════════
-   tab-system.js — aba Sistema + Firmware
-═══════════════════════════════════════════════════ */
-
 'use strict';
 
 const TabSystem = (() => {
@@ -12,31 +8,48 @@ const TabSystem = (() => {
       ? Math.round((d.mem_used_mb / d.mem_total_mb) * 100) : 0;
 
     el.innerHTML = `
-      <div class="sec-head"><h2>Informações do Sistema</h2>
+      <div class="sec-head">
+        <h2>Sobre o dispositivo</h2>
         <button class="btn-outline btn-sm" id="sys-refresh">↺ Atualizar</button>
       </div>
 
-      <div class="sys-grid">
-        <div class="sys-stat">
-          <div class="sys-val" style="font-size:1.1rem">🖥️ ${h(d.hostname)}</div>
-          <div class="sys-lbl">Hostname</div>
+      <div class="info-list">
+        <!-- Hostname (editável) -->
+        <div class="info-row">
+          <div class="info-label">Hostname</div>
+          <div class="info-value">
+            <span id="hostname-display" class="editable-hostname" title="Clique para editar o hostname">${h(d.hostname)}</span>
+            <button class="btn-icon" id="edit-hostname-btn" title="Editar hostname" style="margin-left: 6px; font-size: 0.9rem;">✏️</button>
+          </div>
         </div>
-        <div class="sys-stat">
-          <div class="sys-val">${h(d.uptime)}</div>
-          <div class="sys-lbl">Uptime</div>
+
+        <!-- Versão do MarinovWRT -->
+        <div class="info-row">
+          <div class="info-label">Versão do MarinovWRT</div>
+          <div class="info-value">2.0</div>
         </div>
-        <div class="sys-stat">
-          <div class="sys-val">${h(d.load)}</div>
-          <div class="sys-lbl">Load Average</div>
+
+        <!-- Uptime -->
+        <div class="info-row">
+          <div class="info-label">Uptime</div>
+          <div class="info-value">${h(d.uptime)}</div>
         </div>
-        <div class="sys-stat">
-          <div class="sys-val">${d.mem_used_mb} <small style="font-size:1rem">/ ${d.mem_total_mb} MB</small></div>
-          <div class="sys-lbl">RAM usada (${memPct}%)</div>
+
+        <!-- Load Average -->
+        <div class="info-row">
+          <div class="info-label">Load Average</div>
+          <div class="info-value">${h(d.load)}</div>
+        </div>
+
+        <!-- RAM usada -->
+        <div class="info-row">
+          <div class="info-label">RAM usada</div>
+          <div class="info-value">${d.mem_used_mb} MB / ${d.mem_total_mb} MB (${memPct}%)</div>
         </div>
       </div>
 
-      <!-- FIRMWARE UPDATE (inspirado no app Android) -->
-      <div class="danger-zone" style="margin-bottom:20px;">
+      <!-- FIRMWARE UPDATE -->
+      <div class="danger-zone" style="margin-top: 24px; margin-bottom: 20px;">
         <h3>📦 Atualização de Firmware</h3>
         <p>Selecione o arquivo de firmware e escolha se deseja manter as configurações atuais.</p>
 
@@ -68,8 +81,12 @@ const TabSystem = (() => {
         <button class="btn-danger" id="reboot-btn">⏻ Reiniciar Agora</button>
       </div>`;
 
-    // Refresh
+    // Eventos
     el.querySelector('#sys-refresh')?.addEventListener('click', load);
+
+    // Hostname editável
+    el.querySelector('#edit-hostname-btn')?.addEventListener('click', () => openHostnameModal(d.hostname));
+    el.querySelector('#hostname-display')?.addEventListener('click', () => openHostnameModal(d.hostname));
 
     // Reboot
     el.querySelector('#reboot-btn')?.addEventListener('click', () => {
@@ -91,7 +108,7 @@ const TabSystem = (() => {
       });
     });
 
-    // Firmware UI events
+    // Firmware
     const fileInput = el.querySelector('#fw-file-input');
     const selectBtn = el.querySelector('#fw-select-btn');
     const fileName  = el.querySelector('#fw-file-name');
@@ -122,29 +139,18 @@ const TabSystem = (() => {
     startBtn.addEventListener('click', async () => {
       if (!selectedFile) return;
       const keepSettings = keepCheck.checked;
-      console.log('[FW] Iniciando upload, keepSettings =', keepSettings);
       startBtn.disabled = true;
       progressContainer.hidden = false;
       fwError.style.display = 'none';
       try {
-        console.log('[FW] Chamando firmwareUpload...');
         await API.firmwareUpload(selectedFile, keepSettings, (pct) => {
-          console.log('[FW] Upload progress:', pct + '%');
           progressFill.style.width = pct + '%';
           progressText.textContent = pct + '%';
         });
-        console.log('[FW] Upload concluído.');
-
-        console.log('[FW] Chamando firmwareFlash...');
         const flashRes = await API.firmwareFlash(keepSettings);
-        console.log('[FW] Resposta do flash:', flashRes);
-        if (!flashRes.ok) {
-          throw new Error(flashRes.error || 'Falha ao iniciar atualização');
-        }
-        console.log('[FW] Flash aceito, iniciando contador...');
+        if (!flashRes.ok) throw new Error(flashRes.error || 'Falha ao iniciar atualização');
         startCountdown(120, 'Atualizando firmware...', 'O roteador será reiniciado automaticamente.');
       } catch (e) {
-        console.error('[FW] Erro:', e.message);
         fwError.textContent = 'Erro: ' + (e.message || 'Falha na atualização');
         fwError.style.display = 'block';
         startBtn.disabled = false;
@@ -154,7 +160,57 @@ const TabSystem = (() => {
     });
   }
 
-  function startCountdown(sec, title = 'Reiniciando roteador...', subtitle = 'A página será recarregada automaticamente.') {
+  function openHostnameModal(currentHostname) {
+    Modal.open({
+      title: 'Alterar Hostname',
+      body: `
+        <div class="fg">
+          <label>Novo hostname</label>
+          <input type="text" id="m-hostname" value="${h(currentHostname)}" maxlength="63" placeholder="ex: MeuRoteador">
+          <div style="font-size:.75rem;color:var(--muted);margin-top:4px">Apenas letras, números, hífen e ponto. Máximo 63 caracteres.</div>
+        </div>
+        <div id="m-hostname-err" class="form-err" hidden></div>`,
+      confirmLabel: 'Salvar',
+      onConfirm: async () => {
+        const input = document.getElementById('m-hostname');
+        const errEl = document.getElementById('m-hostname-err');
+        const okBtn = document.getElementById('modal-ok');
+        const newHostname = input.value.trim();
+        errEl.hidden = true;
+
+        if (!newHostname) {
+          errEl.textContent = 'O hostname não pode ficar vazio.';
+          errEl.hidden = false;
+          return false;
+        }
+        const valid = /^[a-zA-Z0-9][a-zA-Z0-9.-]{0,61}[a-zA-Z0-9]$/.test(newHostname);
+        if (!valid) {
+          errEl.textContent = 'Hostname inválido. Use apenas letras, números, hífen e ponto (não pode começar/terminar com hífen/ponto).';
+          errEl.hidden = false;
+          return false;
+        }
+
+        const originalText = okBtn.textContent;
+        okBtn.disabled = true;
+        okBtn.textContent = 'Salvando…';
+        try {
+          const res = await API.changeHostname(newHostname);
+          if (!res.ok) throw new Error(res.error || 'Erro desconhecido');
+          Toast.show('Hostname alterado com sucesso!', 'ok');
+          setTimeout(() => location.reload(), 1500);
+          return true;
+        } catch (e) {
+          errEl.textContent = e.message;
+          errEl.hidden = false;
+          okBtn.disabled = false;
+          okBtn.textContent = originalText;
+          return false;
+        }
+      },
+    });
+  }
+
+  function startCountdown(sec, title, subtitle) {
     const overlay = document.getElementById('reboot-overlay');
     overlay.querySelector('h2').textContent = title;
     overlay.querySelector('p').textContent = subtitle;
@@ -172,7 +228,7 @@ const TabSystem = (() => {
   async function load() {
     const el = document.getElementById('tab-system');
     el.innerHTML = `
-      <div class="sec-head"><h2>Informações do Sistema</h2></div>
+      <div class="sec-head"><h2>Sobre o dispositivo</h2></div>
       <div class="msg-loading">Carregando informações...</div>`;
     try {
       const data = await API.status();
