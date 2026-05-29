@@ -1,10 +1,10 @@
 /* ═══════════════════════════════════════════════════════════
    MarinovWRT — style.css
    Paleta: azul naval #1a2e5a + ciano #3ec6e0 + branco
-   Fonte display: "DM Sans" (Google Fonts), fallback system
+   Fonte: sistema (offline)
 ═══════════════════════════════════════════════════════════ */
 
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap');
+/* REMOVIDO: @import url('https://fonts.googleapis.com/css2?...') */
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -27,8 +27,11 @@
   --radius-lg: 18px;
   --shadow:    0 2px 12px rgba(26,46,90,.09);
   --shadow-lg: 0 8px 32px rgba(26,46,90,.18);
-  --font:      'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-  --mono:      'JetBrains Mono', 'Fira Code', monospace;
+  /* Fonte de sistema (funciona offline) */
+  --font:      -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+               Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+  --mono:      "SF Mono", "Cascadia Code", "Fira Code", "Consolas",
+               "Liberation Mono", monospace;
 }
 
 html { scroll-behavior: smooth; }
@@ -682,9 +685,10 @@ table.tbl code {
 }
 .pw-eye:hover { color: var(--navy); }
 
-/* Garante que [hidden] nao seja sobrescrito por display de outras classes (ex: .spinner) */
+/* Garante que [hidden] nao seja sobrescrito por display de outras classes */
 [hidden] { display: none !important; }
 
+/* ═══════════════ FIRMWARE UPLOAD (mantido) ═══════════════ */
 .firmware-upload-area {
     display: flex;
     align-items: center;
@@ -692,12 +696,12 @@ table.tbl code {
     margin: 8px 0;
 }
 .fw-file-name {
-    color: var(--text-secondary);
+    color: var(--muted);
     font-size: 0.9rem;
     word-break: break-all;
 }
 .progress-bar-bg {
-    background: var(--border-color);
+    background: var(--border);
     border-radius: 4px;
     height: 8px;
     overflow: hidden;
@@ -705,13 +709,13 @@ table.tbl code {
 }
 .progress-bar-fill {
     height: 100%;
-    background: var(--accent-color);
+    background: var(--navy-mid);
     border-radius: 4px;
     transition: width 0.2s ease;
 }
 .progress-text {
     font-size: 0.8rem;
-    color: var(--text-secondary);
+    color: var(--muted);
     text-align: right;
 }
 .checkbox-label {
@@ -719,7 +723,58 @@ table.tbl code {
     font-size: 0.95rem;
 }
 .msg-error {
-    color: var(--danger-color);
+    color: var(--red);
     font-size: 0.9rem;
     margin-top: 6px;
+}
+.btn-danger.loading {
+  background: #f87171;
+  border-color: #f87171;
+  color: #fff;
+  cursor: wait;
+  opacity: 0.9;
+}
+
+.editable-hostname {
+  cursor: pointer;
+  border-bottom: 1px dashed var(--muted);
+}
+.editable-hostname:hover {
+  color: var(--navy-mid);
+}
+
+/* Lista de informações do sistema */
+.info-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  margin-bottom: 24px;
+  box-shadow: var(--shadow);
+}
+
+.info-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  background: var(--surface);
+  font-size: 0.95rem;
+  gap: 12px;
+}
+
+.info-label {
+  font-weight: 600;
+  color: var(--navy);
+  white-space: nowrap;
+}
+
+.info-value {
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  text-align: right;
+  word-break: break-word;
 }

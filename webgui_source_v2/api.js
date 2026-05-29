@@ -80,7 +80,14 @@ const API = (() => {
       xhr.send(file);
     }),
 
+    
     /* Firmware — iniciar flash */
-    firmwareFlash: (keepSettings) => post({ action: 'firmware_flash', token: token(), keep_settings: keepSettings ? 'true' : 'false' }),
+    
+    firmwareFlash: (keepSettings) => post({ action: 'firmware_flash', token: token(), keep_settings: keepSettings ? 'true' : 'false' }),     /* Hostname */
+    
+    /* Hostname */
+    
+    changeHostname:  (hostname) => post({ action: 'change_hostname', token: token(), hostname }),
   };
+
 })();

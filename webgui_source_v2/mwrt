@@ -464,9 +464,11 @@ dhcp_list)
     done < /tmp/dhcp.leases 2>/dev/null
     printf '],'
     printf '"static":['
+    # Coleta hosts estáticos (config host / config dhcp-host)
     STATIC_RAW=$(uci show dhcp 2>/dev/null | grep "@host\[")
-    INDICES=$(printf '%s' "$STATIC_RAW" | grep "=dhcp-host" | \
-        sed "s/dhcp\.\(@host\[[0-9]*\]\)=dhcp-host/\1/")
+    # Gera a lista de índices: filtra linhas que são a definição do host (podem ser =host ou =dhcp-host)
+    INDICES=$(printf '%s' "$STATIC_RAW" | grep -E "=(host|dhcp-host)$" | \
+        sed "s/dhcp\.\(@host\[[0-9]*\]\)=.*/\1/")
     FIRST=1
     for IDX in $INDICES; do
         MAC_S=$(uci get "dhcp.${IDX}.mac"  2>/dev/null || echo "")
@@ -487,28 +489,48 @@ dhcp_add_static)
     IP=$(get_param   "ip"   "$POST_DATA")
     NAME=$(get_param "name" "$POST_DATA")
     [ -z "$MAC" ] || [ -z "$IP" ] && { err_json "MAC e IP são obrigatórios"; exit 0; }
-    {
-        uci add dhcp host
-        uci set "dhcp.@host[-1].mac=$MAC"
-        uci set "dhcp.@host[-1].ip=$IP"
-        [ -n "$NAME" ] && uci set "dhcp.@host[-1].name=$NAME"
-        uci set "dhcp.@host[-1].leasetime=infinite"
-        uci commit dhcp
-        /etc/init.d/dnsmasq restart &
-    } 2>/dev/null
-    ok_json ""
+
+    # Verifica se já existe um host com o mesmo MAC
+    EXISTE=$(uci show dhcp 2>/dev/null | grep "dhcp.@host\[[0-9]*\]\.mac='$MAC'" | head -1)
+    if [ -n "$EXISTE" ]; then
+        err_json "Já existe um lease estático com esse MAC"
+        exit 0
+    fi
+
+    # Adiciona com verificação de sucesso
+    (
+        uci add dhcp host && \
+        uci set "dhcp.@host[-1].mac=$MAC" && \
+        uci set "dhcp.@host[-1].ip=$IP" && \
+        { [ -n "$NAME" ] && uci set "dhcp.@host[-1].name=$NAME" ; true ; } && \
+        uci set "dhcp.@host[-1].leasetime=infinite" && \
+        uci commit dhcp && \
+        /etc/init.d/dnsmasq restart
+    ) >/dev/null 2>&1
+
+    if [ $? -eq 0 ]; then
+        ok_json ""
+    else
+        err_json "Falha ao adicionar lease estático"
+    fi
     ;;
 
 dhcp_del_static)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     SECTION=$(get_param "section" "$POST_DATA")
     [ -z "$SECTION" ] && { err_json "Seção ausente"; exit 0; }
-    {
-        uci del "$SECTION"
-        uci commit dhcp
-        /etc/init.d/dnsmasq restart &
-    } 2>/dev/null
-    ok_json ""
+
+    (
+        uci del "$SECTION" && \
+        uci commit dhcp && \
+        /etc/init.d/dnsmasq restart
+    ) >/dev/null 2>&1
+
+    if [ $? -eq 0 ]; then
+        ok_json ""
+    else
+        err_json "Falha ao remover lease estático"
+    fi
     ;;
 
 fw_list)
@@ -544,19 +566,20 @@ fw_add)
     PROTO=$(get_param  "proto"     "$POST_DATA")
     [ -z "$PROTO" ] && PROTO="tcp"
     [ -z "$NAME" ] || [ -z "$PORT" ] || [ -z "$DESTIP" ] && { err_json "Campos obrigatórios ausentes"; exit 0; }
+
     {
-        uci add firewall redirect
-        uci set "firewall.@redirect[-1].name=$NAME"
-        uci set "firewall.@redirect[-1].src=wan"
-        uci set "firewall.@redirect[-1].dest=lan"
-        uci set "firewall.@redirect[-1].target=DNAT"
-        uci set "firewall.@redirect[-1].proto=$PROTO"
-        uci set "firewall.@redirect[-1].src_dport=$PORT"
-        uci set "firewall.@redirect[-1].dest_ip=$DESTIP"
-        [ -n "$DPORT" ] && uci set "firewall.@redirect[-1].dest_port=$DPORT"
-        uci commit firewall
-        /etc/init.d/firewall restart &
-    } 2>/dev/null
+        uci add firewall redirect && \
+        uci set "firewall.@redirect[-1].name=$NAME" && \
+        uci set "firewall.@redirect[-1].src=wan" && \
+        uci set "firewall.@redirect[-1].dest=lan" && \
+        uci set "firewall.@redirect[-1].target=DNAT" && \
+        uci set "firewall.@redirect[-1].proto=$PROTO" && \
+        uci set "firewall.@redirect[-1].src_dport=$PORT" && \
+        uci set "firewall.@redirect[-1].dest_ip=$DESTIP" && \
+        { [ -n "$DPORT" ] && uci set "firewall.@redirect[-1].dest_port=$DPORT" ; true ; } && \
+        uci commit firewall && \
+        ( sleep 1; /etc/init.d/firewall restart ) &
+    } >/dev/null 2>&1
     ok_json ""
     ;;
 
@@ -621,6 +644,28 @@ firmware_flash)
 
     ok_json ""
     ;;
+
+change_hostname)
+    check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
+    HOSTNAME=$(get_param "hostname" "$POST_DATA")
+    [ -z "$HOSTNAME" ] && { err_json "Hostname não pode ficar vazio"; exit 0; }
+    # Valida: apenas letras, números, hífen e ponto; tamanho máximo 63
+    if ! printf '%s' "$HOSTNAME" | grep -qE '^[a-zA-Z0-9][a-zA-Z0-9.-]{0,61}[a-zA-Z0-9]$'; then
+        err_json "Hostname inválido (use apenas letras, números, hífen e ponto, máximo 63 caracteres)"
+        exit 0
+    fi
+    (
+        uci set "system.@system[0].hostname=$HOSTNAME" && \
+        uci commit system && \
+        /etc/init.d/system restart
+    ) >/dev/null 2>&1
+    if [ $? -eq 0 ]; then
+        ok_json ""
+    else
+        err_json "Falha ao alterar hostname"
+    fi
+    ;;
+
 
 *)
     err_json "Ação desconhecida: $ACTION"

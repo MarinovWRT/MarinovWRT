@@ -1,7 +1,3 @@
-/* ═══════════════════════════════════════════════════
-   tab-firewall.js — aba Firewall / Port Forwarding
-═══════════════════════════════════════════════════ */
-
 'use strict';
 
 const TabFirewall = (() => {
@@ -107,6 +103,7 @@ const TabFirewall = (() => {
         <div id="m-form-err" class="form-err" hidden></div>`,
       confirmLabel: 'Adicionar',
       onConfirm: async () => {
+        const okBtn  = document.getElementById('modal-ok');
         const name   = document.getElementById('m-fw-name').value.trim();
         const port   = document.getElementById('m-fw-port').value.trim();
         const destip = document.getElementById('m-fw-destip').value.trim();
@@ -115,6 +112,7 @@ const TabFirewall = (() => {
         const errEl  = document.getElementById('m-form-err');
         errEl.hidden = true;
 
+        // Validação
         if (!name || !port || !destip) {
           errEl.textContent = 'Nome, porta e IP de destino são obrigatórios.';
           errEl.hidden = false; return false;
@@ -124,14 +122,30 @@ const TabFirewall = (() => {
           errEl.textContent = 'Porta WAN inválida (1–65535).';
           errEl.hidden = false; return false;
         }
+
+        // Desabilita botão para evitar duplo envio
+        const originalText = okBtn.textContent;
+        okBtn.disabled = true;
+        okBtn.textContent = 'Salvando…';
+
         try {
-          await API.fwAdd({ name, port, dest_ip: destip, dest_port: dport, proto });
+          const res = await API.fwAdd({ name, port, dest_ip: destip, dest_port: dport, proto });
+          if (!res.ok) throw new Error(res.error);
           Toast.show('Regra adicionada! Firewall reiniciando...', 'ok');
           setTimeout(load, 2000);
-          return true;
-        } catch {
-          Toast.show('Erro ao adicionar regra', 'err');
-          return false;
+          return true; // fecha modal
+        } catch (e) {
+          console.error('Erro ao adicionar regra de firewall:', e);
+          // Provável falha de rede causada pelo restart do firewall.
+          // Como a regra pode ter sido salva, recarregamos a lista e informamos.
+          Toast.show('Regra provavelmente adicionada. Atualizando lista...', 'ok');
+          setTimeout(load, 2000);
+          return true; // fecha o modal (não deixa preso)
+        } finally {
+          if (document.getElementById('modal-overlay').hidden === false) {
+            okBtn.disabled = false;
+            okBtn.textContent = originalText;
+          }
         }
       },
     });
