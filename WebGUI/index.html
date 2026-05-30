@@ -71,7 +71,8 @@
     </header>
 
     <nav class="tab-nav" role="tablist">
-      <button class="tab-btn active" data-tab="wifi"     role="tab">📶 Wi-Fi</button>
+      <button class="tab-btn active" data-tab="overview" role="tab">🏠 Visão Geral</button>
+      <button class="tab-btn"        data-tab="wifi"     role="tab">📶 Wi-Fi</button>
       <button class="tab-btn"        data-tab="dhcp"     role="tab">💻 DHCP</button>
       <button class="tab-btn"        data-tab="firewall" role="tab">🔒 Firewall</button>
       <button class="tab-btn"        data-tab="system"   role="tab">⚙️ Sistema</button>
@@ -79,7 +80,8 @@
 
     <main class="app-main">
 
-      <section id="tab-wifi"     class="tab-pane active" role="tabpanel"></section>
+      <section id="tab-overview" class="tab-pane active" role="tabpanel"></section>
+      <section id="tab-wifi"     class="tab-pane"        role="tabpanel"></section>
       <section id="tab-dhcp"     class="tab-pane"        role="tabpanel"></section>
       <section id="tab-firewall" class="tab-pane"        role="tabpanel"></section>
       <section id="tab-system"   class="tab-pane"        role="tabpanel"></section>
@@ -109,6 +111,7 @@
 
   <!-- Scripts — ordem importa -->
   <script src="api.js"></script>
+  <script src="tab-overview.js"></script>
   <script src="tab-wifi.js"></script>
   <script src="tab-dhcp.js"></script>
   <script src="tab-firewall.js"></script>

@@ -84,13 +84,14 @@ const Modal = (() => {
 ════════════════════════════════════════════════ */
 const Tabs = (() => {
   const loaders = {
+    overview: () => TabOverview.load(),
     wifi:     () => TabWifi.load(),
     dhcp:     () => TabDhcp.load(),
     firewall: () => TabFirewall.load(),
     system:   () => TabSystem.load(),
   };
 
-  let active = 'wifi';
+  let active = 'overview';
 
   function switchTo(tabId) {
     active = tabId;
@@ -133,7 +134,7 @@ function showApp(hostname) {
   document.getElementById('app-screen').removeAttribute('hidden');
   document.getElementById('hname-badge').textContent = hostname;
   loadSysBar();
-  Tabs.switchTo('wifi');
+  Tabs.switchTo('overview');
 }
 
 /* Formulário de login */
