@@ -92,6 +92,32 @@ fi
 
 case "$ACTION" in
 
+network_status)
+    check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
+    
+    # WAN IPv4
+    WAN4=$(ubus call network.interface.wan status 2>/dev/null)
+    UP4=$(printf '%s' "$WAN4" | grep '"up": true' >/dev/null && echo "true" || echo "false")
+    IP4=$(printf '%s' "$WAN4" | grep '"address":' | head -1 | sed 's/.*"address": "\([^"]*\)".*/\1/')
+    GW4=$(printf '%s' "$WAN4" | grep '"nexthop":' | head -1 | sed 's/.*"nexthop": "\([^"]*\)".*/\1/')
+    DNS4=$(printf '%s' "$WAN4" | grep -A3 '"dns-server"' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | tr '\n' ',' | sed 's/,$//')
+
+    # WAN IPv6 (wan6)
+    WAN6=$(ubus call network.interface.wan6 status 2>/dev/null)
+    UP6=$(printf '%s' "$WAN6" | grep '"up": true' >/dev/null && echo "true" || echo "false")
+    IP6=$(printf '%s' "$WAN6" | grep '"address":' | head -1 | sed 's/.*"address": "\([^"]*\)".*/\1/')
+    GW6=$(printf '%s' "$WAN6" | grep '"nexthop":' | head -1 | sed 's/.*"nexthop": "\([^"]*\)".*/\1/')
+    DNS6=$(printf '%s' "$WAN6" | grep -A5 '"dns-server"' | grep -oE '([0-9a-fA-F]{1,4}:){1,7}[0-9a-fA-F]{1,4}' | tr '\n' ',' | sed 's/,$//')
+
+    # Teste de conexão (Ping)
+    ping -c 1 -W 2 openwrt.org >/dev/null 2>&1
+    [ $? -eq 0 ] && HAS_INTERNET="true" || HAS_INTERNET="false"
+
+    json_header
+    printf '{"ok":true,"internet":%s,"wan":{"up":%s,"ip":"%s","gw":"%s","dns":"%s"},"wan6":{"up":%s,"ip":"%s","gw":"%s","dns":"%s"}}\n' \
+        "$HAS_INTERNET" "$UP4" "$IP4" "$GW4" "$DNS4" "$UP6" "$IP6" "$GW6" "$DNS6"
+    ;;
+
 login)
     USER=$(get_param "user" "$POST_DATA")
     PASS=$(get_param "pass" "$POST_DATA")

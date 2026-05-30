@@ -17,7 +17,7 @@ echo "  MarinovWRT — Deploy para $ROUTER:$PORT"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
 # ── 1. Verifica arquivos essenciais ────────────
-REQUIRED=(index.html style.css api.js app.js tab-wifi.js tab-dhcp.js tab-firewall.js tab-system.js mwrt)
+REQUIRED=(index.html style.css api.js app.js tab-wifi.js tab-dhcp.js tab-firewall.js tab-system.js tab-overview.js mwrt)
 MISSING=()
 for f in "${REQUIRED[@]}"; do
     [[ -f "$DIR/$f" ]] || MISSING+=("$f")
@@ -44,7 +44,7 @@ $SSH "$USER@$ROUTER" "mkdir -p /www/cgi-bin /www/assets/icons"
 
 # ── 3. Envia arquivos web ───────────────────────
 echo "→ Enviando arquivos web..."
-for f in index.html style.css api.js app.js tab-wifi.js tab-dhcp.js tab-firewall.js tab-system.js; do
+for f in index.html style.css api.js app.js tab-wifi.js tab-dhcp.js tab-firewall.js tab-system.js tab-overview.js; do
     upload "$DIR/$f" "/www/$f"
 done
 

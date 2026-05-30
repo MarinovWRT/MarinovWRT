@@ -30,6 +30,9 @@ const API = (() => {
     login:           (user, pass) => post({ action: 'login', user, pass }),
     logout:          ()           => post({ action: 'logout', token: token() }),
     status:          ()           => get({ action: 'status' }),
+    
+    /* Rede / Visão Geral */
+    networkStatus:   ()           => get({ action: 'network_status' }),
 
     /* Senha */
     changePassword: (current_pass, new_pass) =>
