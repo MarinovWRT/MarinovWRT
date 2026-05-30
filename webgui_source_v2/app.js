@@ -194,7 +194,7 @@ async function loadSysBar() {
 ════════════════════════════════════════════════ */
 document.body.insertAdjacentHTML('beforeend', `
   <div id="reboot-overlay" hidden>
-    <div class="rb-icon">🔄</div>
+    <div class="rb-icon"><img src="assets/icons/update.png" height="200px"></div>
     <h2>Reiniciando roteador...</h2>
     <div class="rb-sec" id="rb-sec">120s</div>
     <p>A página será recarregada automaticamente.</p>

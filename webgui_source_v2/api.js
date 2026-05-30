@@ -31,6 +31,10 @@ const API = (() => {
     logout:          ()           => post({ action: 'logout', token: token() }),
     status:          ()           => get({ action: 'status' }),
 
+    /* Senha */
+    changePassword: (current_pass, new_pass) =>
+    post({ action: 'change_password', token: token(), current_pass, new_pass }),
+    
     /* Wi-Fi — lista */
     wifiList:        ()           => get({ action: 'wifi_list' }),
     /* Wi-Fi — ler config completa de um SSID (inclui senha) */
@@ -85,6 +89,16 @@ const API = (() => {
     
     firmwareFlash: (keepSettings) => post({ action: 'firmware_flash', token: token(), keep_settings: keepSettings ? 'true' : 'false' }),     /* Hostname */
     
+        /* Data/Hora e NTP */
+    getTimezone:         ()           => get({ action: 'get_timezone' }),
+    setTimezone:         (zonename, timezone) => post({ action: 'set_timezone', token: token(), zonename, timezone }),
+    listNtpServers:      ()           => get({ action: 'list_ntp_servers' }),
+    addNtpServer:        (server)     => post({ action: 'add_ntp_server', token: token(), server }),
+    removeNtpServer:     (server)     => post({ action: 'remove_ntp_server', token: token(), server }),
+    
+    /* Reset de fábrica */
+    factoryReset:     ()           => post({ action: 'factory_reset', token: token() }),
+
     /* Hostname */
     
     changeHostname:  (hostname) => post({ action: 'change_hostname', token: token(), hostname }),
