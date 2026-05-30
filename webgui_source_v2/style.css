@@ -581,8 +581,17 @@ table.tbl code {
   z-index: 9999; color: #fff; text-align: center; padding: 24px;
 }
 #reboot-overlay[hidden] { display: none; }
-#reboot-overlay .rb-icon { font-size: 3.5rem; margin-bottom: 16px;
-  animation: rb-spin 2s linear infinite; }
+#reboot-overlay .rb-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 16px;
+}
+#reboot-overlay .rb-icon img {
+  animation: rb-spin 2s linear infinite;
+  transform-origin: center center;
+  will-change: transform;
+}
 @keyframes rb-spin { to { transform: rotate(360deg); } }
 #reboot-overlay h2 { font-size: 1.5rem; font-weight: 700; margin-bottom: 8px; }
 #reboot-overlay .rb-sec { font-size: 3rem; font-weight: 700; font-variant-numeric: tabular-nums;
@@ -777,4 +786,30 @@ table.tbl code {
   align-items: center;
   text-align: right;
   word-break: break-word;
+}
+
+.ntp-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+.ntp-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  background: var(--surface-2);
+  border-radius: var(--radius);
+  margin-bottom: 4px;
+}
+.ntp-list li code {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+}
+/* Overlay de reset com fundo vermelho */
+#reboot-overlay.reset-overlay {
+  background: linear-gradient(135deg, #c0392b 0%, #a93226 100%);
+}
+#reboot-overlay.reset-overlay .rb-sec {
+  color: #ffcccc;
 }

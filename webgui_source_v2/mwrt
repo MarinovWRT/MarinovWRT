@@ -51,36 +51,21 @@ bool_val() {
     [ "$1" = "1" ] && printf 'true' || printf 'false'
 }
 
-# ---- AUTENTICAÇÃO ----
+# ---- AUTENTICAÇÃO (CORRIGIDA) ----
 
 check_password() {
     local user="$1" pass="$2"
-    local shadow_entry algo salt computed
+    local user_esc pass_esc result
 
-    shadow_entry=$(awk -F: -v u="$user" '$1==u{print $2}' /etc/shadow 2>/dev/null)
+    # Escapa para JSON
+    user_esc=$(printf '%s' "$user" | sed 's/\\/\\\\/g; s/"/\\"/g')
+    pass_esc=$(printf '%s' "$pass" | sed 's/\\/\\\\/g; s/"/\\"/g')
 
-    [ -z "$shadow_entry" ] && return 0
+    result=$(ubus call session login \
+        "{\"username\":\"${user_esc}\",\"password\":\"${pass_esc}\",\"timeout\":10}" \
+        2>/dev/null)
 
-    if [ "$shadow_entry" = "!" ] || [ "$shadow_entry" = "*" ]; then
-        [ -z "$pass" ] && return 0
-        return 1
-    fi
-
-    if printf '%s' "$shadow_entry" | grep -q '^\$'; then
-        algo=$(printf '%s' "$shadow_entry" | cut -d'$' -f2)
-        salt=$(printf '%s' "$shadow_entry" | cut -d'$' -f3)
-        case "$algo" in
-            1) computed=$(openssl passwd -1 -salt "$salt" "$pass" 2>/dev/null) ;;
-            5) computed=$(openssl passwd -5 -salt "$salt" "$pass" 2>/dev/null) ;;
-            6) computed=$(openssl passwd -6 -salt "$salt" "$pass" 2>/dev/null) ;;
-            *) return 1 ;;
-        esac
-        [ "$computed" = "$shadow_entry" ] && return 0
-        return 1
-    fi
-
-    computed=$(openssl passwd -crypt -salt "$(printf '%s' "$shadow_entry" | cut -c1-2)" "$pass" 2>/dev/null)
-    [ "$computed" = "$shadow_entry" ] && return 0
+    printf '%s' "$result" | grep -q '"ubus_rpc_session"' && return 0
     return 1
 }
 
@@ -90,18 +75,15 @@ METHOD="${REQUEST_METHOD:-GET}"
 QS="${QUERY_STRING:-}"
 POST_DATA=""
 
-# Tenta pegar action e token da query string (usado em upload e GETs)
 ACTION=$(get_param "action" "$QS")
 TOKEN=$(get_param "token" "$QS")
 
-# Se for POST e a ação NÃO for firmware_upload (que tem corpo binário), lemos o corpo urlencoded
 if [ "$METHOD" = "POST" ] && [ "$ACTION" != "firmware_upload" ]; then
     if [ -n "$CONTENT_LENGTH" ] && [ "$CONTENT_LENGTH" -gt 0 ] 2>/dev/null; then
         POST_DATA=$(dd bs="$CONTENT_LENGTH" count=1 2>/dev/null)
     else
         POST_DATA=$(cat)
     fi
-    # Fallback: se ação/token não estavam na URL, pegamos do corpo
     [ -z "$ACTION" ] && ACTION=$(get_param "action" "$POST_DATA")
     [ -z "$TOKEN" ] && TOKEN=$(get_param "token" "$POST_DATA")
 fi
@@ -649,7 +631,6 @@ change_hostname)
     check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
     HOSTNAME=$(get_param "hostname" "$POST_DATA")
     [ -z "$HOSTNAME" ] && { err_json "Hostname não pode ficar vazio"; exit 0; }
-    # Valida: apenas letras, números, hífen e ponto; tamanho máximo 63
     if ! printf '%s' "$HOSTNAME" | grep -qE '^[a-zA-Z0-9][a-zA-Z0-9.-]{0,61}[a-zA-Z0-9]$'; then
         err_json "Hostname inválido (use apenas letras, números, hífen e ponto, máximo 63 caracteres)"
         exit 0
@@ -666,6 +647,118 @@ change_hostname)
     fi
     ;;
 
+get_timezone)
+    check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
+    DATETIME=$(date "+%Y-%m-%d %H:%M:%S")
+    ZONENAME=$(uci get system.@system[0].zonename 2>/dev/null || echo "UTC")
+    TIMEZONE=$(uci get system.@system[0].timezone 2>/dev/null || echo "")
+    json_header
+    printf '{"ok":true,"datetime":"%s","zonename":"%s","timezone":"%s"}\n' \
+        "$(json_esc "$DATETIME")" "$(json_esc "$ZONENAME")" "$(json_esc "$TIMEZONE")"
+    ;;
+
+set_timezone)
+    check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
+    ZONENAME=$(get_param "zonename" "$POST_DATA")
+    TIMEZONE=$(get_param "timezone" "$POST_DATA")
+    [ -z "$ZONENAME" ] || [ -z "$TIMEZONE" ] && { err_json "zonename e timezone são obrigatórios"; exit 0; }
+    (
+        uci set "system.@system[0].zonename=$ZONENAME" && \
+        uci set "system.@system[0].timezone=$TIMEZONE" && \
+        uci commit system && \
+        /etc/init.d/system restart
+    ) >/dev/null 2>&1
+    if [ $? -eq 0 ]; then
+        ok_json ""
+    else
+        err_json "Falha ao alterar fuso horário"
+    fi
+    ;;
+
+list_ntp_servers)
+    check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
+    json_header
+    printf '{"ok":true,"servers":['
+    FIRST=1
+    for s in $(uci get system.ntp.server 2>/dev/null); do
+        [ -z "$s" ] && continue
+        [ "$FIRST" = "1" ] || printf ','
+        FIRST=0
+        printf '"%s"' "$(json_esc "$s")"
+    done
+    printf ']}\n'
+    ;;
+
+add_ntp_server)
+    check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
+    SERVER=$(get_param "server" "$POST_DATA")
+    [ -z "$SERVER" ] && { err_json "Servidor NTP é obrigatório"; exit 0; }
+    EXISTS=$(uci get system.ntp.server 2>/dev/null | grep -Fx "$SERVER")
+    if [ -n "$EXISTS" ]; then
+        err_json "Servidor NTP já existe"
+        exit 0
+    fi
+    (
+        uci add_list system.ntp.server="$SERVER" && \
+        uci commit system && \
+        /etc/init.d/system restart
+    ) >/dev/null 2>&1
+    if [ $? -eq 0 ]; then
+        ok_json ""
+    else
+        err_json "Falha ao adicionar servidor NTP"
+    fi
+    ;;
+
+remove_ntp_server)
+    check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
+    SERVER=$(get_param "server" "$POST_DATA")
+    [ -z "$SERVER" ] && { err_json "Servidor NTP é obrigatório"; exit 0; }
+    (
+        uci del_list system.ntp.server="$SERVER" && \
+        uci commit system && \
+        /etc/init.d/system restart
+    ) >/dev/null 2>&1
+    if [ $? -eq 0 ]; then
+        ok_json ""
+    else
+        err_json "Falha ao remover servidor NTP"
+    fi
+    ;;
+
+factory_reset)
+    check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
+    ok_json ""
+    ( sleep 2; jffs2reset -y && reboot ) &
+    ;;
+
+change_password)
+    check_token "$TOKEN" || { err_json "Não autenticado"; exit 0; }
+    CURRENT=$(get_param "current_pass" "$POST_DATA")
+    NEWPASS=$(get_param "new_pass"     "$POST_DATA")
+    CHUSER=$(get_param  "user"         "$POST_DATA")
+    [ -z "$CHUSER" ] && CHUSER="root"
+    [ -z "$NEWPASS" ] && { err_json "Nova senha não pode ser vazia"; exit 0; }
+
+    # Valida senha atual via ubus (mesmo mecanismo do login)
+    CHUSER_ESC=$(printf '%s' "$CHUSER"  | sed 's/\\/\\\\/g; s/"/\\"/g')
+    CUR_ESC=$(printf '%s'    "$CURRENT" | sed 's/\\/\\\\/g; s/"/\\"/g')
+    CHRESULT=$(ubus call session login \
+        "{\"username\":\"${CHUSER_ESC}\",\"password\":\"${CUR_ESC}\",\"timeout\":1}" \
+        2>/dev/null)
+    printf '%s' "$CHRESULT" | grep -q '"ubus_rpc_session"' || {
+        err_json "Senha atual incorreta"
+        exit 0
+    }
+
+    # Altera a senha usando passwd (busybox, sempre presente no OpenWrt)
+    printf '%s\n%s\n' "$NEWPASS" "$NEWPASS" | passwd "$CHUSER" >/dev/null 2>&1
+    if [ $? -eq 0 ]; then
+        ok_json ""
+    else
+        err_json "Falha ao alterar senha"
+    fi
+    ;;
 
 *)
     err_json "Ação desconhecida: $ACTION"
