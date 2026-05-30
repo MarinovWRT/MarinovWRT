@@ -164,11 +164,16 @@ wifi_list)
     for RADIO in $RADIOS; do
         [ "$FIRST_R" = "1" ] || printf ','
         FIRST_R=0
-        BAND=$(uci get "wireless.$RADIO.band" 2>/dev/null)
-        [ -z "$BAND" ] && {
-            HWM=$(uci get "wireless.$RADIO.hwmode" 2>/dev/null)
-            case "$HWM" in *a*) BAND="5g" ;; *) BAND="2g" ;; esac
-        }
+    BAND=$(uci get "wireless.$RADIO.band" 2>/dev/null)
+            [ -z "$BAND" ] && {
+                HWM=$(uci get "wireless.$RADIO.hwmode" 2>/dev/null)
+                case "$HWM" in
+                    *a*) BAND="5g" ;;
+                    *ax*) BAND="6g" ;;
+                    *be*) BAND="6g" ;;
+                    *) BAND="2g" ;;
+                esac
+            }
         CHANNEL=$(uci get "wireless.$RADIO.channel" 2>/dev/null || echo "auto")
         HTMODE=$(uci get "wireless.$RADIO.htmode"  2>/dev/null || echo "HT20")
         COUNTRY=$(uci get "wireless.$RADIO.country" 2>/dev/null || echo "")
