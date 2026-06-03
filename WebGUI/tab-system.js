@@ -59,7 +59,7 @@ const TabSystem = (() => {
 
         <div class="info-row">
           <div class="info-label">Versão do MarinovWRT</div>
-          <div class="info-value">2.0</div>
+          <div class="info-value">2.0 (BETA)</div>
         </div>
 
         <div class="info-row">
